@@ -1,0 +1,44 @@
+/** A file being received in the staging area. */
+export interface StagingFile {
+  /** Opaque id of the staging file (a UUID). */
+  readonly id: string;
+  /** Absolute path the upload is written to. */
+  readonly path: string;
+}
+
+export interface StoredObject {
+  key: string;
+  /** Last modification time, ms since epoch. Promotion (rename) preserves it. */
+  mtimeMs: number;
+}
+
+export interface StagedEntry {
+  path: string;
+  mtimeMs: number;
+}
+
+/**
+ * File storage for uploaded PDFs (PLAN.md §8). Uploads are written to a staging area first, then
+ * promoted to an immutable key. Every method that takes a key validates it, so a key from a job
+ * payload or the database can never address a path outside the object area.
+ */
+export interface StorageAdapter {
+  /** Creates the staging and object areas if missing. */
+  init(): Promise<void>;
+  /** Reserves a new staging path. The file itself is created by the writer. */
+  newStagingFile(): StagingFile;
+  /** Removes a staging file. Missing files are ignored. Only paths inside the staging area. */
+  removeStaged(path: string): Promise<void>;
+  /**
+   * Atomically moves a staged file to `key` (same filesystem). Fails if `key` already exists:
+   * keys are immutable and must never be overwritten.
+   */
+  promote(stagingPath: string, key: string): Promise<void>;
+  /** Deletes the object at `key`. Idempotent: a missing file counts as success. */
+  delete(key: string): Promise<void>;
+  exists(key: string): Promise<boolean>;
+  /** Staging files last modified before `beforeMs`. */
+  listStaging(beforeMs: number): AsyncIterable<StagedEntry>;
+  /** Objects with a well-formed key last modified before `beforeMs`. */
+  listObjects(beforeMs: number): AsyncIterable<StoredObject>;
+}

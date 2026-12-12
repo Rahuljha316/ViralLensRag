@@ -1,9 +1,11 @@
 import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-/** Repository root `.env` (apps/api/src/config -> ../../../../.env). */
-const ROOT_ENV_FILE = fileURLToPath(new URL('../../../../.env', import.meta.url));
+/** Repository root (apps/api/src/config -> ../../../../). */
+export const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
+const ROOT_ENV_FILE = join(REPO_ROOT, '.env');
 
 /**
  * Loads the repository's `.env` into `process.env` if it exists. Variables that are already set
@@ -19,6 +21,20 @@ const postgresUrl = z.url({
 });
 
 const positiveInt = z.coerce.number().int().positive();
+
+const logLevel = z
+  .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+  .default('info');
+
+/**
+ * Root of the file store. A relative path is resolved against the repository root (where `.env`
+ * lives), so the API and the worker always agree on it whatever their working directory.
+ */
+const storageDir = z
+  .string()
+  .min(1)
+  .default('./storage')
+  .transform((value) => resolve(REPO_ROOT, value));
 
 /** Connections used by migrations (owner) and by the API/worker (runtime). */
 export const dbEnvSchema = z.object({
@@ -83,10 +99,27 @@ export const httpEnvSchema = z.object({
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   LOGIN_RATE_LIMIT_PER_15_MIN: positiveInt.default(10),
   SIGNUP_RATE_LIMIT_PER_HOUR: positiveInt.default(5),
-  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  LOG_LEVEL: logLevel,
+  // --- uploads and quotas (M2, PLAN.md §9) ---
+  STORAGE_DIR: storageDir,
+  MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
+  MAX_DOCUMENTS_PER_USER: positiveInt.default(50),
+  MAX_STORAGE_BYTES_PER_USER: positiveInt.default(500 * 1024 * 1024),
+  UPLOAD_RATE_LIMIT_PER_HOUR: positiveInt.default(30),
+});
+
+/** Settings for the worker process (M2: delete-file and orphan sweep). */
+export const workerEnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL_RUNTIME: postgresUrl,
+  LOG_LEVEL: logLevel,
+  STORAGE_DIR: storageDir,
+  /** Files younger than this are never swept (longer than any upload transaction). */
+  ORPHAN_GRACE_MINUTES: positiveInt.default(60),
 });
 
 export type HttpEnv = z.infer<typeof httpEnvSchema>;
+export type WorkerEnv = z.infer<typeof workerEnvSchema>;
 export type DbEnv = z.infer<typeof dbEnvSchema>;
 export type TestDbEnv = z.infer<typeof testDbEnvSchema>;
 export type AppEnv = z.infer<typeof appEnvSchema>;

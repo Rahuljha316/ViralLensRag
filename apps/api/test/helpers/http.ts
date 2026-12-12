@@ -18,6 +18,12 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     sessionTtlHours: 24,
     loginRateLimitPer15Min: 1_000,
     signupRateLimitPerHour: 1_000,
+    uploads: {
+      maxFileBytes: 1024 * 1024,
+      maxDocumentsPerUser: 50,
+      maxStorageBytesPerUser: 10 * 1024 * 1024,
+      uploadRateLimitPerHour: 1_000,
+    },
     ...overrides,
   };
 }

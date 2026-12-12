@@ -6,6 +6,8 @@ import { createPool } from './db/pool.js';
 import { assertRuntimeRoleSafe } from './db/roleCheck.js';
 import { createLogger } from './logger.js';
 import { purgeExpiredSessions } from './modules/auth/repository.js';
+import { JobSender, createBoss, ensureQueues } from './modules/jobs/boss.js';
+import { LocalDiskStorage } from './storage/LocalDiskStorage.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -18,7 +20,21 @@ async function main(): Promise<void> {
   // Refuse to start as a role that could bypass RLS or owns anything (PLAN.md §6).
   await assertRuntimeRoleSafe(pool);
 
-  const { app, verifier } = createApp({ pool, config: appConfigFromEnv(env), logger });
+  const storage = new LocalDiskStorage(env.STORAGE_DIR);
+  await storage.init();
+
+  // Send-only pg-boss instance (no supervision, no cron), as app_runtime.
+  const boss = createBoss(env.DATABASE_URL_RUNTIME, 'api', logger);
+  await boss.start();
+  await ensureQueues(boss);
+
+  const { app, verifier } = createApp({
+    pool,
+    config: appConfigFromEnv(env),
+    logger,
+    storage,
+    jobs: new JobSender(boss),
+  });
   await verifier.warmUp();
 
   // Expired sessions are also removed when presented; this sweeps the ones never seen again.
@@ -41,7 +57,10 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutting down');
     clearInterval(purge);
     server.close(() => {
-      void pool.end().then(() => process.exit(0));
+      void boss
+        .stop({ graceful: true, timeout: 10_000 })
+        .then(() => pool.end())
+        .then(() => process.exit(0));
     });
   };
   process.once('SIGINT', shutdown);

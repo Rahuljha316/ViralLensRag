@@ -10,6 +10,9 @@ import { originCheck } from './http/originCheck.js';
 import { createLogger } from './logger.js';
 import { CredentialVerifier, argon2Hasher, type PasswordHasher } from './modules/auth/passwords.js';
 import { authRouter } from './modules/auth/routes.js';
+import { documentsRouter } from './modules/documents/routes.js';
+import type { JobSender } from './modules/jobs/boss.js';
+import type { StorageAdapter } from './storage/StorageAdapter.js';
 
 export interface AppDeps {
   /** Pool connected as app_runtime. */
@@ -17,6 +20,12 @@ export interface AppDeps {
   config: AppConfig;
   logger?: Logger;
   hasher?: PasswordHasher;
+  /**
+   * File storage and job sender for the documents API. The server always passes both; tests of
+   * modules that do not need them (auth) may leave them out, and then /api/documents is absent.
+   */
+  storage?: StorageAdapter;
+  jobs?: JobSender;
 }
 
 export function createApp({
@@ -24,6 +33,8 @@ export function createApp({
   config,
   logger = createLogger('silent'),
   hasher = argon2Hasher,
+  storage,
+  jobs,
 }: AppDeps): {
   app: Express;
   verifier: CredentialVerifier;
@@ -61,6 +72,9 @@ export function createApp({
     res.json({ ok: true });
   });
   app.use('/api/auth', authRouter({ pool, config, hasher, verifier }));
+  if (storage && jobs) {
+    app.use('/api/documents', documentsRouter({ pool, config, storage, jobs, logger }));
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler(logger));

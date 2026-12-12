@@ -9,6 +9,10 @@ export const API_ERROR_CODES = [
   'forbidden_origin',
   'not_found',
   'payload_too_large',
+  'unsupported_media_type',
+  'invalid_file',
+  'document_limit_reached',
+  'storage_quota_exceeded',
   'rate_limited',
   'internal_error',
 ] as const;

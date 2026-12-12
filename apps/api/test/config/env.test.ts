@@ -1,6 +1,9 @@
+import { isAbsolute, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   EnvError,
+  REPO_ROOT,
+  workerEnvSchema,
   appEnvSchema,
   dbEnvSchema,
   httpEnvSchema,
@@ -102,6 +105,48 @@ describe('httpEnvSchema (API server, M1)', () => {
     ).toThrow(/APP_ORIGINS/);
     expect(() => parseEnv(httpEnvSchema, { ...base, SESSION_TTL_HOURS: '721' })).toThrow(
       /SESSION_TTL_HOURS/,
+    );
+  });
+});
+
+describe('upload, storage and worker settings (M2)', () => {
+  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag' };
+
+  it('defaults to the PLAN.md §9 limits and a storage dir under the repository root', () => {
+    const env = parseEnv(httpEnvSchema, base);
+    expect(env.STORAGE_DIR).toBe(resolve(join(REPO_ROOT, 'storage')));
+    expect(appConfigFromEnv(env).uploads).toEqual({
+      maxFileBytes: 50 * 1024 * 1024,
+      maxDocumentsPerUser: 50,
+      maxStorageBytesPerUser: 500 * 1024 * 1024,
+      uploadRateLimitPerHour: 30,
+    });
+  });
+
+  it('resolves a relative STORAGE_DIR against the repository root, keeps an absolute one', () => {
+    expect(parseEnv(httpEnvSchema, { ...base, STORAGE_DIR: 'data/files' }).STORAGE_DIR).toBe(
+      resolve(REPO_ROOT, 'data/files'),
+    );
+    const abs = resolve('/srv/rag-files');
+    const env = parseEnv(workerEnvSchema, { ...base, STORAGE_DIR: abs });
+    expect(isAbsolute(env.STORAGE_DIR)).toBe(true);
+    expect(env.STORAGE_DIR).toBe(abs);
+  });
+
+  it('the API and the worker agree on the storage dir', () => {
+    const env = { ...base, STORAGE_DIR: './storage' };
+    expect(parseEnv(workerEnvSchema, env).STORAGE_DIR).toBe(
+      parseEnv(httpEnvSchema, env).STORAGE_DIR,
+    );
+  });
+
+  it('worker: grace period defaults to 60 minutes; invalid limits are rejected', () => {
+    expect(parseEnv(workerEnvSchema, base).ORPHAN_GRACE_MINUTES).toBe(60);
+    expect(() => parseEnv(workerEnvSchema, { ...base, ORPHAN_GRACE_MINUTES: '0' })).toThrow(
+      /ORPHAN_GRACE_MINUTES/,
+    );
+    expect(() => parseEnv(httpEnvSchema, { ...base, MAX_FILE_BYTES: '-1' })).toThrow(
+      /MAX_FILE_BYTES/,
     );
   });
 });

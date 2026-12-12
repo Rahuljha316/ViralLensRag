@@ -18,7 +18,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "dev:api": "pnpm --filter @app/api dev"
+    "dev:api": "pnpm --filter @app/api dev",
+    "dev:worker": "pnpm --filter @app/api dev:worker"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
