@@ -1,0 +1,183 @@
+// M0 test 1: catalog-level security properties.
+import { afterAll, describe, expect, it } from 'vitest';
+import { ALL_TABLES, runtimePool } from '../helpers/db.js';
+
+const pool = runtimePool();
+afterAll(() => pool.end());
+
+const AUTH_FUNCTIONS = [
+  'auth_create_user',
+  'auth_get_credentials',
+  'auth_create_session',
+  'auth_resolve_session',
+  'auth_delete_session',
+  'auth_purge_expired_sessions',
+];
+const MAINT_FUNCTIONS = ['maint_stale_versions', 'maint_referenced_storage_keys'];
+
+describe('catalog', () => {
+  it('public contains exactly the nine application tables, each with RLS enabled and forced', async () => {
+    const { rows } = await pool.query<{ relname: string; rls: boolean; forced: boolean }>(`
+      SELECT c.relname, c.relrowsecurity AS rls, c.relforcerowsecurity AS forced
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+      ORDER BY c.relname`);
+    expect(rows.map((r) => r.relname)).toEqual([...ALL_TABLES].sort());
+    for (const r of rows) {
+      expect({ table: r.relname, rls: r.rls, forced: r.forced }).toEqual({
+        table: r.relname,
+        rls: true,
+        forced: true,
+      });
+    }
+  });
+
+  it('no table in public grants anything to PUBLIC', async () => {
+    const { rows } = await pool.query(`
+      SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      CROSS JOIN LATERAL aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND a.grantee = 0`);
+    expect(rows).toEqual([]);
+  });
+
+  it('app_runtime is not superuser, cannot bypass RLS, and owns nothing', async () => {
+    const { rows } = await pool.query<Record<string, unknown>>(`
+      SELECT r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolcanlogin,
+        (SELECT count(*)::int FROM pg_class    WHERE relowner = r.oid) AS relations,
+        (SELECT count(*)::int FROM pg_proc     WHERE proowner = r.oid) AS functions,
+        (SELECT count(*)::int FROM pg_namespace WHERE nspowner = r.oid) AS schemas,
+        (SELECT count(*)::int FROM pg_type     WHERE typowner = r.oid) AS types,
+        (SELECT count(*)::int FROM pg_auth_members WHERE member = r.oid) AS memberships
+      FROM pg_roles r WHERE r.rolname = 'app_runtime'`);
+    expect(rows[0]).toEqual({
+      rolsuper: false,
+      rolbypassrls: false,
+      rolcreaterole: false,
+      rolcreatedb: false,
+      rolcanlogin: true,
+      relations: 0,
+      functions: 0,
+      schemas: 0,
+      types: 0,
+      memberships: 0,
+    });
+  });
+
+  it('app_auth and app_maint cannot log in and cannot bypass RLS', async () => {
+    const { rows } = await pool.query(`
+      SELECT rolname, rolcanlogin, rolsuper, rolbypassrls FROM pg_roles
+      WHERE rolname IN ('app_auth', 'app_maint') ORDER BY rolname`);
+    expect(rows).toEqual([
+      { rolname: 'app_auth', rolcanlogin: false, rolsuper: false, rolbypassrls: false },
+      { rolname: 'app_maint', rolcanlogin: false, rolsuper: false, rolbypassrls: false },
+    ]);
+  });
+
+  it('auth_* and maint_* are SECURITY DEFINER, owned by NOLOGIN roles, with pinned search_path and no PUBLIC execute', async () => {
+    const { rows } = await pool.query<{
+      proname: string;
+      owner: string;
+      prosecdef: boolean;
+      proconfig: string[] | null;
+      public_execute: boolean;
+      runtime_execute: boolean;
+    }>(`
+      SELECT p.proname, pg_get_userbyid(p.proowner) AS owner, p.prosecdef, p.proconfig,
+        EXISTS (
+          SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+          WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+        ) AS public_execute,
+        has_function_privilege('app_runtime', p.oid, 'EXECUTE') AS runtime_execute
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND (p.proname LIKE 'auth\\_%' OR p.proname LIKE 'maint\\_%')
+      ORDER BY p.proname`);
+
+    expect(rows.map((r) => r.proname).sort()).toEqual(
+      [...AUTH_FUNCTIONS, ...MAINT_FUNCTIONS].sort(),
+    );
+    for (const r of rows) {
+      const expectedOwner = r.proname.startsWith('auth_') ? 'app_auth' : 'app_maint';
+      expect({
+        fn: r.proname,
+        owner: r.owner,
+        secdef: r.prosecdef,
+        config: r.proconfig,
+        publicExecute: r.public_execute,
+        runtimeExecute: r.runtime_execute,
+      }).toEqual({
+        fn: r.proname,
+        owner: expectedOwner,
+        secdef: true,
+        config: ['search_path=pg_catalog, public, pg_temp'],
+        publicExecute: false,
+        runtimeExecute: true,
+      });
+    }
+  });
+
+  it('app_current_user() is not SECURITY DEFINER and not executable by PUBLIC', async () => {
+    const { rows } = await pool.query(`
+      SELECT p.prosecdef, pg_get_userbyid(p.proowner) AS owner,
+        EXISTS (
+          SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+          WHERE a.grantee = 0
+        ) AS public_execute
+      FROM pg_proc p WHERE p.oid = 'public.app_current_user()'::regprocedure`);
+    expect(rows[0]).toEqual({ prosecdef: false, owner: 'app_owner', public_execute: false });
+  });
+
+  it('app_runtime cannot create objects in public, in pgboss, or temporary objects', async () => {
+    const { rows } = await pool.query(`
+      SELECT has_schema_privilege('public', 'CREATE') AS public_create,
+             has_schema_privilege('pgboss', 'CREATE') AS pgboss_create,
+             has_database_privilege(current_database(), 'TEMPORARY') AS temp`);
+    expect(rows[0]).toEqual({ public_create: false, pgboss_create: false, temp: false });
+  });
+
+  it('V4: column grants are exactly as designed', async () => {
+    const { rows } = await pool.query<{ grantee: string; table_name: string; cols: string[] }>(`
+      SELECT grantee, table_name, array_agg(column_name::text ORDER BY column_name) AS cols
+      FROM information_schema.column_privileges
+      WHERE table_schema = 'public' AND privilege_type = 'SELECT'
+        AND grantee IN ('app_runtime', 'app_maint')
+        AND table_name IN ('users', 'sessions', 'document_versions')
+      GROUP BY grantee, table_name ORDER BY grantee, table_name`);
+    const byKey = Object.fromEntries(rows.map((r) => [`${r.grantee}.${r.table_name}`, r.cols]));
+    expect(byKey['app_runtime.users']).toEqual(['created_at', 'email', 'id']);
+    expect(byKey['app_runtime.sessions']).toBeUndefined();
+    expect(byKey['app_maint.document_versions']).toEqual([
+      'id',
+      'status',
+      'storage_key',
+      'updated_at',
+      'user_id',
+    ]);
+    expect(byKey['app_maint.users']).toBeUndefined();
+  });
+
+  it('V12: pgvector >= 0.8 with hnsw.iterative_scan available to the runtime role', async () => {
+    const { rows } = await pool.query<{ extversion: string }>(
+      "SELECT extversion FROM pg_extension WHERE extname = 'vector'",
+    );
+    const [major = 0, minor = 0] = (rows[0]?.extversion ?? '0.0').split('.').map(Number);
+    expect(major > 0 || minor >= 8).toBe(true);
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL hnsw.iterative_scan = relaxed_order');
+      const r = await client.query('SHOW hnsw.iterative_scan');
+      expect(r.rows[0]).toEqual({ 'hnsw.iterative_scan': 'relaxed_order' });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
+  it('V6: PostgreSQL major version is 17 (pg-boss 12 needs >= 13)', async () => {
+    const { rows } = await pool.query<{ v: number }>(
+      "SELECT current_setting('server_version_num')::int AS v",
+    );
+    expect(Math.floor((rows[0]?.v ?? 0) / 10000)).toBe(17);
+  });
+});

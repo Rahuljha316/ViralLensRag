@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture map</title>
+<style>
+:root{--fe:#2f6fde;--be:#0f9d7a;--db:#d9822b;--st:#6b7785;--ai:#c2417a;--bad:#d93a3a;--warn:#b7860b;--ok:#1f9d55;--ink:#1b1f24;--mute:#5b6472;--line:#e3e6eb;--bg:#f6f7f9}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:56px}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:#111827;color:#fff;padding:14px 20px}
+header h1{margin:0;font-size:22px}
+header p{margin:2px 0 0;color:#aab3c2;font-size:13px}
+nav{position:sticky;top:0;z-index:9;background:#fff;border-bottom:1px solid var(--line);display:flex;gap:4px;overflow-x:auto;padding:6px 16px}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-size:13px;padding:6px 10px;border-radius:6px}
+nav a:hover{background:var(--bg)}
+main{max-width:1280px;margin:0 auto;padding:14px 16px 40px;display:grid;gap:14px}
+section{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+h2{margin:0 0 8px;font-size:16px;display:flex;align-items:center;gap:8px}
+h2 b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#111827;color:#fff;font-size:12px}
+.two{display:grid;gap:14px}
+#sec svg{max-width:1000px;margin:0 auto}
+.two>section{margin:0}
+svg{display:block;width:100%;height:auto}
+.wrap{overflow-x:auto}.wrap svg{min-width:760px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mute);margin-top:6px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px;border:1.5px solid}
+.cap{font-size:12px;color:var(--mute);margin:6px 0 0}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;color:#fff;margin-right:4px}
+.outs{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px;margin-top:6px;font-size:12px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--bg);font-weight:600}
+td:first-child{font-weight:600;white-space:nowrap}
+details{margin-top:8px;font-size:13px}
+summary{cursor:pointer;color:var(--fe);font-weight:600;font-size:12.5px}
+.ver{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:12px}
+.vc{border:1.5px solid;border-radius:8px;padding:5px 9px;background:#fff}
+.vc b{display:block;font-size:12.5px}
+.road{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding-bottom:4px}
+.ms{flex:1 0 108px;border:1.5px solid var(--line);border-radius:8px;padding:7px 8px;background:#fff;font-size:12px}
+.ms b{display:block;font-size:13px}
+.ms span{color:var(--mute)}
+.ms.m0{border-color:#111827}
+.ar{flex:0 0 26px;display:grid;place-items:center;color:var(--mute);font-size:10px;text-align:center;line-height:1.1}
+.ar:before{content:"→";display:block;font-size:16px;color:#111827}
+/* svg */
+.n rect{stroke-width:1.5}
+.fe rect{fill:#e8f0fe;stroke:var(--fe)}.be rect{fill:#e6f6f1;stroke:var(--be)}.wk rect{fill:#e6f6f1;stroke:var(--be);stroke-dasharray:5 3}
+.db rect{fill:#fcf0e3;stroke:var(--db)}.st rect{fill:#eef0f3;stroke:var(--st)}.ai rect{fill:#fbe9f1;stroke:var(--ai)}
+.bad rect{fill:#fde8e8;stroke:var(--bad)}.wn rect{fill:#fdf5dc;stroke:var(--warn)}.ok rect{fill:#e4f5eb;stroke:var(--ok)}.nt rect{fill:#f3f4f6;stroke:#9aa3af}
+.t{font:600 13px system-ui,sans-serif;fill:var(--ink);text-anchor:middle}
+.s{font:11px system-ui,sans-serif;fill:#4b5563;text-anchor:middle}
+.lb{font:11px system-ui,sans-serif;fill:#374151;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
+.a{fill:none;stroke:#4b5563;stroke-width:1.6;marker-end:url(#m)}
+.ab{fill:none;stroke:var(--bad);stroke-width:1.6;stroke-dasharray:5 3;marker-end:url(#mr)}
+.aw{fill:none;stroke:var(--warn);stroke-width:1.6;stroke-dasharray:5 3;marker-end:url(#mw)}
+.ag{fill:none;stroke:var(--be);stroke-width:1.6;stroke-dasharray:5 3;marker-end:url(#mg)}
+/* ER */
+.tb rect.h{fill:#111827}.tb rect.b{fill:#fff;stroke:#111827;stroke-width:1.3}
+.tb text.h{font:600 12.5px system-ui,sans-serif;fill:#fff}
+.tb text.f{font:11.5px ui-monospace,Consolas,monospace;fill:#1f2937}
+.pk{fill:var(--db)!important;font-weight:700}.fk{fill:var(--fe)!important}
+.rel{fill:none;stroke:#111827;stroke-width:1.4}
+.reld{fill:none;stroke:#6b7280;stroke-width:1.4;stroke-dasharray:5 3}
+.card{font:700 12px system-ui,sans-serif;fill:#111827}
+.cur{fill:none;stroke:var(--db);stroke-width:3;marker-end:url(#mo)}
+@media print{nav{display:none}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#4b5563"/></marker>
+    <marker id="mr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#d93a3a"/></marker>
+    <marker id="mw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b7860b"/></marker>
+    <marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f9d7a"/></marker>
+    <marker id="mo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#d9822b"/></marker>
+  </defs>
+</svg>
+
+<header>
+  <h1>ViralLens · Chat With Your Documents: architecture map</h1>
+  <p>Visual summary of the approved PLAN.md. Upload PDFs → ask questions → get cited answers or an honest "not found".</p>
+</header>
+
+<nav>
+  <a href="#arch">1 Architecture</a><a href="#doc">2a Document flow</a><a href="#chat">2b Chat flow</a><a href="#er">3 Tables</a><a href="#dec">4 Decisions</a><a href="#sec">5 Isolation</a><a href="#road">6 Roadmap</a>
+</nav>
+
+<main>
+
+<!-- 1 ARCHITECTURE -->
+<section id="arch">
+  <h2><b>1</b>Architecture</h2>
+  <div class="wrap">
+  <svg viewBox="0 0 1000 322" role="img" aria-label="System architecture: browser, Next.js, Express API and worker, PostgreSQL, storage, Voyage and Anthropic">
+    <g class="n fe"><rect x="10" y="140" width="100" height="48" rx="8"/><text class="t" x="60" y="169">Browser</text></g>
+    <g class="n fe"><rect x="150" y="140" width="130" height="48" rx="8"/><text class="t" x="215" y="160">Next.js</text><text class="s" x="215" y="177">UI only, no DB</text></g>
+    <g class="n be"><rect x="340" y="30" width="180" height="64" rx="8"/><text class="t" x="430" y="56">Express API</text><text class="s" x="430" y="74">auth · upload · chat · checks</text></g>
+    <g class="n wk"><rect x="340" y="236" width="180" height="64" rx="8"/><text class="t" x="430" y="262">Express worker</text><text class="s" x="430" y="280">ingest · delete-file · sweeps</text></g>
+    <g class="n db"><rect x="590" y="118" width="190" height="96" rx="8"/><text class="t" x="685" y="142">PostgreSQL + pgvector</text><text class="s" x="685" y="162">public.* tables · RLS forced</text><text class="s" x="685" y="180">vectors · full-text</text><text class="s" x="685" y="198">pgboss.* job queue</text></g>
+    <g class="n st"><rect x="590" y="262" width="190" height="48" rx="8"/><text class="t" x="685" y="282">Local disk storage</text><text class="s" x="685" y="299">staging/ · objects/</text></g>
+    <g class="n ai"><rect x="840" y="24" width="150" height="56" rx="8"/><text class="t" x="915" y="48">Anthropic Claude</text><text class="s" x="915" y="66">rewrite · answer · check</text></g>
+    <g class="n ai"><rect x="840" y="140" width="150" height="56" rx="8"/><text class="t" x="915" y="164">Voyage AI</text><text class="s" x="915" y="182">embeddings</text></g>
+
+    <path class="a" d="M110 164H148"/><text class="lb" x="129" y="156" text-anchor="middle">HTTPS</text>
+    <path class="a" d="M280 152C310 130 310 80 338 66"/><text class="lb" x="296" y="108">/api/*</text>
+    <path class="a" d="M500 94C520 120 560 140 588 150"/><text class="lb" x="548" y="113" text-anchor="middle">withUser tx + enqueue</text>
+    <path class="a" d="M500 236C520 215 560 200 588 190"/><text class="lb" x="546" y="229" text-anchor="middle">claim jobs · withUser</text>
+    <path class="a" d="M470 94C470 170 560 250 588 276"/><text class="lb" x="494" y="182" text-anchor="end">stage + store PDF</text>
+    <path class="a" d="M520 284H588"/><text class="lb" x="554" y="277" text-anchor="middle">read/delete</text>
+    <path class="a" d="M520 52H838"/><text class="lb" x="680" y="44" text-anchor="middle">question · recent turns</text><text class="lb" x="680" y="68" text-anchor="middle">top-10 passages · claim excerpts</text>
+    <path class="a" d="M520 80C640 80 780 100 838 158"/><text class="lb" x="738" y="112" text-anchor="middle">query text</text>
+    <path class="a" d="M520 250C650 250 800 240 838 190"/><text class="lb" x="730" y="253" text-anchor="middle">chunk text</text>
+  </svg>
+  </div>
+  <div class="legend">
+    <span><i style="background:#e8f0fe;border-color:var(--fe)"></i>Frontend</span>
+    <span><i style="background:#e6f6f1;border-color:var(--be)"></i>Backend (API solid · worker dashed)</span>
+    <span><i style="background:#fcf0e3;border-color:var(--db)"></i>Database</span>
+    <span><i style="background:#eef0f3;border-color:var(--st)"></i>Storage</span>
+    <span><i style="background:#fbe9f1;border-color:var(--ai)"></i>External AI</span>
+    <span>→ call / data flow</span>
+  </div>
+  <p class="cap"><b>Original PDFs never leave the system.</b> Providers receive extracted text only.</p>
+  <details><summary>What each provider receives</summary>
+    <table>
+      <tr><th>Provider</th><th>Receives</th></tr>
+      <tr><td>Voyage AI</td><td>Every extracted chunk (with title/section prefix) at upload · query text per question</td></tr>
+      <tr><td>Anthropic</td><td>Question · last 3 non-redacted turns · top-10 retrieved passages · draft claims + cited excerpts for checking</td></tr>
+      <tr><td>Neither</td><td>Original files · whole documents · passwords · other users' data</td></tr>
+    </table>
+  </details>
+</section>
+
+<!-- 2a DOCUMENT -->
+<section id="doc">
+  <h2><b>2a</b>Document lifecycle</h2>
+  <div class="wrap">
+  <svg viewBox="0 0 1000 306" role="img" aria-label="Document lifecycle from upload to searchable, with failure, scanned, mixed and replacement paths">
+    <!-- row 1 -->
+    <g class="n fe"><rect x="10" y="56" width="140" height="44" rx="8"/><text class="t" x="80" y="83">Sign up / log in</text></g>
+    <g class="n fe"><rect x="174" y="56" width="140" height="44" rx="8"/><text class="t" x="244" y="83">Upload PDF</text></g>
+    <g class="n be"><rect x="338" y="56" width="140" height="44" rx="8"/><text class="t" x="408" y="74">Validate</text><text class="s" x="408" y="90">type · 50 MB · quota</text></g>
+    <g class="n st"><rect x="502" y="56" width="140" height="44" rx="8"/><text class="t" x="572" y="74">Stage → store</text><text class="s" x="572" y="90">objects/&lt;uuid&gt;.pdf</text></g>
+    <g class="n db"><rect x="666" y="56" width="140" height="44" rx="8"/><text class="t" x="736" y="74">Create version</text><text class="s" x="736" y="90">status: queued</text></g>
+    <g class="n db"><rect x="830" y="56" width="140" height="44" rx="8"/><text class="t" x="900" y="74">Enqueue ingest</text><text class="s" x="900" y="90">same transaction</text></g>
+    <path class="a" d="M150 78H172"/><path class="a" d="M314 78H336"/><path class="a" d="M478 78H500"/><path class="a" d="M642 78H664"/><path class="a" d="M806 78H828"/>
+    <path class="a" d="M900 100V158"/><text class="lb" x="908" y="133">worker</text>
+    <!-- row 2 (right to left) -->
+    <g class="n wk"><rect x="830" y="160" width="140" height="44" rx="8"/><text class="t" x="900" y="178">Extract</text><text class="s" x="900" y="194">text + table rows</text></g>
+    <g class="n wk"><rect x="666" y="160" width="140" height="44" rx="8"/><text class="t" x="736" y="178">Classify pages</text><text class="s" x="736" y="194">text · image · blank</text></g>
+    <g class="n wk"><rect x="502" y="160" width="140" height="44" rx="8"/><text class="t" x="572" y="178">Chunk + blocks</text><text class="s" x="572" y="194">sentence / table row</text></g>
+    <g class="n ai"><rect x="338" y="160" width="140" height="44" rx="8"/><text class="t" x="408" y="178">Embed chunks</text><text class="s" x="408" y="194">Voyage</text></g>
+    <g class="n db"><rect x="174" y="160" width="140" height="44" rx="8"/><text class="t" x="244" y="178">Store + activate</text><text class="s" x="244" y="194">one atomic tx</text></g>
+    <g class="n ok"><rect x="10" y="160" width="140" height="44" rx="8"/><text class="t" x="80" y="178">Searchable ✓</text><text class="s" x="80" y="194">= current version</text></g>
+    <path class="a" d="M830 182H808"/><path class="a" d="M666 182H644"/><path class="a" d="M502 182H480"/><path class="a" d="M338 182H316"/><path class="a" d="M174 182H152"/>
+    <!-- top failures -->
+    <g class="n bad"><rect x="338" y="6" width="140" height="30" rx="6"/><text class="s" x="408" y="25">✗ reject: size/type/quota</text></g>
+    <path class="ab" d="M408 56V38"/>
+    <g class="n bad"><rect x="520" y="6" width="270" height="30" rx="6"/><text class="s" x="655" y="25">✗ tx fails → delete stored + staged file</text></g>
+    <path class="ab" d="M736 56V38"/>
+    <!-- bottom branches -->
+    <g class="n bad"><rect x="830" y="256" width="140" height="44" rx="8"/><text class="s" x="900" y="274">error → retry ×3</text><text class="s" x="900" y="290">→ failed + delete-file</text></g>
+    <path class="ab" d="M900 204V254"/>
+    <g class="n bad"><rect x="666" y="256" width="140" height="44" rx="8"/><text class="s" x="736" y="274">all pages scanned</text><text class="s" x="736" y="290">→ failed: no_text_layer</text></g>
+    <path class="ab" d="M736 204V254"/>
+    <g class="n wn"><rect x="502" y="256" width="140" height="44" rx="8"/><text class="s" x="572" y="274">mixed PDF → continue</text><text class="s" x="572" y="290">warn: skipped pages</text></g>
+    <path class="aw" d="M700 204L610 254"/>
+    <g class="n be"><rect x="110" y="256" width="270" height="44" rx="8"/><text class="s" x="245" y="274">replacing? old version: redact answers ·</text><text class="s" x="245" y="290">delete chunks + embeddings · delete-file</text></g>
+    <path class="ag" d="M244 204V254"/>
+  </svg>
+  </div>
+  <p class="cap">Failures never touch <code>current_version_id</code>: the active version keeps answering. A newer upload cancels older pending versions.</p>
+</section>
+
+<!-- 2b CHAT -->
+<section id="chat">
+  <h2><b>2b</b>Chat lifecycle</h2>
+  <div class="wrap">
+  <svg viewBox="0 0 1000 300" role="img" aria-label="Chat lifecycle from question to saved answer with outcomes">
+    <g class="n fe"><rect x="10" y="56" width="164" height="44" rx="8"/><text class="t" x="92" y="83">Ask question</text></g>
+    <g class="n ai"><rect x="210" y="56" width="164" height="44" rx="8"/><text class="t" x="292" y="74">Rewrite follow-up</text><text class="s" x="292" y="90">Claude · only if needed</text></g>
+    <g class="n ai"><rect x="410" y="56" width="164" height="44" rx="8"/><text class="t" x="492" y="74">Embed query</text><text class="s" x="492" y="90">Voyage</text></g>
+    <g class="n db"><rect x="610" y="56" width="164" height="44" rx="8"/><text class="t" x="692" y="74">Hybrid retrieval</text><text class="s" x="692" y="90">vector 50 + full-text 50</text></g>
+    <g class="n db"><rect x="810" y="56" width="164" height="44" rx="8"/><text class="t" x="892" y="74">RRF → top 10</text><text class="s" x="892" y="90">current versions only</text></g>
+    <path class="a" d="M174 78H208"/><path class="a" d="M374 78H408"/><path class="a" d="M574 78H608"/><path class="a" d="M774 78H808"/>
+    <path class="a" d="M892 100V158"/>
+    <g class="n ai"><rect x="810" y="160" width="164" height="44" rx="8"/><text class="t" x="892" y="178">Claude answer</text><text class="s" x="892" y="194">search_result + citations</text></g>
+    <g class="n be"><rect x="610" y="160" width="164" height="44" rx="8"/><text class="t" x="692" y="178">Validate citations</text><text class="s" x="692" y="194">chunk · version · page</text></g>
+    <g class="n be"><rect x="410" y="160" width="164" height="44" rx="8"/><text class="t" x="492" y="178">Support check</text><text class="s" x="492" y="194">lexical + LLM (automated)</text></g>
+    <g class="n db"><rect x="210" y="160" width="164" height="44" rx="8"/><text class="t" x="292" y="178">Save</text><text class="s" x="292" y="194">message + citations, one tx</text></g>
+    <g class="n fe"><rect x="10" y="160" width="164" height="44" rx="8"/><text class="t" x="92" y="178">Display</text><text class="s" x="92" y="194">after checks (SSE progress)</text></g>
+    <path class="a" d="M810 182H776"/><path class="a" d="M610 182H576"/><path class="a" d="M410 182H376"/><path class="a" d="M210 182H176"/>
+    <!-- outcomes -->
+    <g class="n nt"><rect x="567" y="6" width="250" height="30" rx="6"/><text class="s" x="692" y="25">nothing retrieved → NOT FOUND (no LLM)</text></g>
+    <path class="ab" d="M692 56V38"/>
+    <g class="n wn"><rect x="810" y="250" width="164" height="44" rx="8"/><text class="s" x="892" y="268">STATUS: CONFLICT → both cited</text><text class="s" x="892" y="284">STATUS: NOT_FOUND</text></g>
+    <path class="aw" d="M892 204V248"/>
+    <g class="n bad"><rect x="610" y="250" width="164" height="44" rx="8"/><text class="s" x="692" y="268">cited version replaced /</text><text class="s" x="692" y="284">deleted → REDACTED</text></g>
+    <path class="ab" d="M692 204V248"/>
+    <g class="n wn"><rect x="410" y="250" width="164" height="44" rx="8"/><text class="s" x="492" y="268">claims removed → PARTIAL</text><text class="s" x="492" y="284">none left → NOT FOUND</text></g>
+    <path class="aw" d="M492 204V248"/>
+    <g class="n ok"><rect x="210" y="250" width="164" height="44" rx="8"/><text class="s" x="292" y="268">all claims supported</text><text class="s" x="292" y="284">→ ANSWERED</text></g>
+    <path class="ag" d="M292 204V248"/>
+  </svg>
+  </div>
+  <div class="outs">
+    <span><span class="pill" style="background:var(--ok)">ANSWERED</span>cited claims only</span>
+    <span><span class="pill" style="background:var(--warn)">PARTIAL</span>supported claims + "not found" list</span>
+    <span><span class="pill" style="background:var(--warn)">CONFLICT</span>both sources shown, cited</span>
+    <span><span class="pill" style="background:#6b7280">NOT FOUND</span>honest abstention</span>
+    <span><span class="pill" style="background:var(--bad)">REDACTED</span>source replaced/deleted; question kept</span>
+  </div>
+</section>
+
+<!-- 3 ER -->
+<section id="er">
+  <h2><b>3</b>Tables and relationships</h2>
+  <div class="wrap">
+  <svg viewBox="0 0 1000 500" role="img" aria-label="Entity relationship diagram of nine tables">
+    <!-- users -->
+    <g class="tb"><rect class="b" x="10" y="40" width="180" height="104" rx="6"/><rect class="h" x="10" y="40" width="180" height="24" rx="6"/><text class="h" x="20" y="57">users</text>
+      <text class="f pk" x="20" y="81">PK id</text><text class="f" x="20" y="99">email</text><text class="f" x="20" y="117">password_hash</text><text class="f" x="20" y="135">created_at</text></g>
+    <!-- documents -->
+    <g class="tb"><rect class="b" x="230" y="40" width="190" height="104" rx="6"/><rect class="h" x="230" y="40" width="190" height="24" rx="6"/><text class="h" x="240" y="57">documents</text>
+      <text class="f pk" x="240" y="81">PK id</text><text class="f fk" x="240" y="99">FK user_id</text><text class="f" x="240" y="117">title</text><text class="f" x="240" y="135" style="fill:#d9822b;font-weight:700">FK current_version_id ★</text></g>
+    <!-- versions -->
+    <g class="tb"><rect class="b" x="470" y="40" width="200" height="140" rx="6"/><rect class="h" x="470" y="40" width="200" height="24" rx="6"/><text class="h" x="480" y="57">document_versions</text>
+      <text class="f pk" x="480" y="81">PK id</text><text class="f fk" x="480" y="99">FK document_id</text><text class="f fk" x="480" y="117">FK user_id</text><text class="f" x="480" y="135">version_no</text><text class="f" x="480" y="153">status</text><text class="f" x="480" y="171">storage_key (unique)</text></g>
+    <!-- chunks -->
+    <g class="tb"><rect class="b" x="720" y="40" width="200" height="140" rx="6"/><rect class="h" x="720" y="40" width="200" height="24" rx="6"/><text class="h" x="730" y="57">chunks</text>
+      <text class="f pk" x="730" y="81">PK id</text><text class="f fk" x="730" y="99">FK version_id</text><text class="f fk" x="730" y="117">FK document_id</text><text class="f fk" x="730" y="135">FK user_id</text><text class="f" x="730" y="153">embedding vector(1024)</text><text class="f" x="730" y="171">tsv (full-text)</text></g>
+    <!-- chunk_blocks -->
+    <g class="tb"><rect class="b" x="720" y="205" width="200" height="122" rx="6"/><rect class="h" x="720" y="205" width="200" height="24" rx="6"/><text class="h" x="730" y="222">chunk_blocks</text>
+      <text class="f fk" x="730" y="246">FK chunk_id</text><text class="f fk" x="730" y="264">FK user_id</text><text class="f" x="730" y="282">block_index</text><text class="f" x="730" y="300">page</text><text class="f" x="730" y="318">text (sentence/row)</text></g>
+    <!-- sessions -->
+    <g class="tb"><rect class="b" x="10" y="340" width="180" height="86" rx="6"/><rect class="h" x="10" y="340" width="180" height="24" rx="6"/><text class="h" x="20" y="357">sessions</text>
+      <text class="f pk" x="20" y="381">PK token_hash</text><text class="f fk" x="20" y="399">FK user_id</text><text class="f" x="20" y="417">expires_at</text></g>
+    <!-- conversations -->
+    <g class="tb"><rect class="b" x="230" y="340" width="190" height="86" rx="6"/><rect class="h" x="230" y="340" width="190" height="24" rx="6"/><text class="h" x="240" y="357">conversations</text>
+      <text class="f pk" x="240" y="381">PK id</text><text class="f fk" x="240" y="399">FK user_id</text><text class="f" x="240" y="417">title</text></g>
+    <!-- messages -->
+    <g class="tb"><rect class="b" x="470" y="340" width="200" height="122" rx="6"/><rect class="h" x="470" y="340" width="200" height="24" rx="6"/><text class="h" x="480" y="357">messages</text>
+      <text class="f pk" x="480" y="381">PK id</text><text class="f fk" x="480" y="399">FK conversation_id</text><text class="f fk" x="480" y="417">FK user_id</text><text class="f" x="480" y="435">role · content</text><text class="f" x="480" y="453">outcome · redaction_reason</text></g>
+    <!-- citations -->
+    <g class="tb"><rect class="b" x="720" y="350" width="200" height="140" rx="6"/><rect class="h" x="720" y="350" width="200" height="24" rx="6"/><text class="h" x="730" y="367">citations</text>
+      <text class="f pk" x="730" y="391">PK id</text><text class="f fk" x="730" y="409">FK message_id</text><text class="f fk" x="730" y="427">FK document_id</text><text class="f fk" x="730" y="445">FK version_id</text><text class="f fk" x="730" y="463">FK chunk_id (nullable)</text><text class="f" x="730" y="481">pages · quoted_text</text></g>
+
+    <!-- relationships -->
+    <path class="rel" d="M190 72H230"/><text class="card" x="195" y="67">1</text><text class="card" x="221" y="67">∗</text>
+    <path class="rel" d="M420 72H470"/><text class="card" x="425" y="67">1</text><text class="card" x="461" y="67">∗</text>
+    <path class="rel" d="M670 72H720"/><text class="card" x="675" y="67">1</text><text class="card" x="711" y="67">∗</text>
+    <path class="rel" d="M820 180V205"/><text class="card" x="826" y="192">1</text><text class="card" x="826" y="203">∗</text>
+    <path class="rel" d="M100 144V340"/><text class="card" x="106" y="158">1</text><text class="card" x="106" y="334">∗</text>
+    <path class="rel" d="M175 144C175 250 300 250 320 340"/><text class="card" x="180" y="160">1</text><text class="card" x="306" y="332">∗</text>
+    <path class="rel" d="M420 380H470"/><text class="card" x="425" y="375">1</text><text class="card" x="461" y="375">∗</text>
+    <path class="rel" d="M670 400H720"/><text class="card" x="675" y="395">1</text><text class="card" x="711" y="395">∗</text>
+    <path class="reld" d="M920 460H975V110H920"/><text class="lb" x="985" y="290" transform="rotate(-90 985 290)" text-anchor="middle">citations.chunk_id</text>
+    <path class="reld" d="M730 350L610 180"/><text class="lb" x="662" y="262" text-anchor="end">version_id (redaction lookup)</text>
+    <!-- current version pointer -->
+    <path class="cur" d="M380 40C400 6 520 6 560 38"/><text class="lb" x="470" y="14" text-anchor="middle" style="fill:#b45f12;font-weight:700">current_version_id → id: the ONLY searchable version</text>
+  </svg>
+  </div>
+  <div class="legend">
+    <span style="color:var(--db);font-weight:700">PK</span><span style="color:var(--fe)">FK</span>
+    <span>── 1 to ∗</span><span>- - - nullable / lookup reference</span>
+    <span style="color:var(--db);font-weight:700">━ current version pointer</span>
+    <span><code>user_id</code> on every child table → RLS</span>
+  </div>
+  <div class="ver">
+    <b style="font-size:12.5px">One document, three versions:</b>
+    <span class="vc" style="border-color:#9aa3af;color:#6b7280"><b>v1 · superseded</b>chunks + file deleted · answers redacted</span>
+    <span class="vc" style="border-color:var(--ok)"><b style="color:var(--ok)">v2 · ready ★ current</b>chunks searchable</span>
+    <span class="vc" style="border-color:#9aa3af;color:#6b7280"><b>v3 · processing</b>not searchable until activated</span>
+  </div>
+</section>
+
+<div class="two">
+<!-- 4 DECISIONS -->
+
+<section id="dec">
+  <h2><b>4</b>Key decisions</h2>
+  <table>
+    <tr><th>Area</th><th>Decision</th><th>Reason</th></tr>
+    <tr><td>Architecture</td><td>Modular monolith</td><td>Simpler than microservices</td></tr>
+    <tr><td>Database</td><td>PostgreSQL + pgvector</td><td>One DB: relational, vector, full-text</td></tr>
+    <tr><td>Backend</td><td>Express API + separate worker</td><td>HTTP and background jobs separated</td></tr>
+    <tr><td>Jobs</td><td>pg-boss 12</td><td>Enqueue in the same transaction</td></tr>
+    <tr><td>Storage</td><td>Local disk adapter</td><td>Simple now, replaceable later</td></tr>
+    <tr><td>Retrieval</td><td>Vector + full-text + RRF</td><td>Hybrid search; reranker deferred</td></tr>
+    <tr><td>LLM</td><td>Anthropic Claude</td><td>Answers + native citations</td></tr>
+    <tr><td>Embeddings</td><td>Voyage AI (voyage-4)</td><td>Document + query embeddings</td></tr>
+    <tr><td>Security</td><td>PostgreSQL RLS (forced)</td><td>User-level isolation</td></tr>
+    <tr><td>Versioning</td><td>Atomic activation</td><td>No answers from stale versions</td></tr>
+    <tr><td>Deletion</td><td>Redaction + cascading delete</td><td>Remove dependent content</td></tr>
+    <tr><td>PDF</td><td>pdfjs-dist</td><td>Text + heuristic table rows</td></tr>
+  </table>
+</section>
+
+<!-- 5 SECURITY -->
+<section id="sec">
+  <h2><b>5</b>Database isolation</h2>
+  <svg viewBox="0 0 1000 300" role="img" aria-label="Database roles and row-level security">
+    <g class="n nt"><rect x="10" y="10" width="200" height="54" rx="8"/><text class="t" x="110" y="33">app_owner</text><text class="s" x="110" y="51">migrations only · owns tables</text></g>
+    <g class="n be"><rect x="10" y="118" width="200" height="64" rx="8"/><text class="t" x="110" y="144">app_runtime</text><text class="s" x="110" y="162">API + worker · NOBYPASSRLS</text></g>
+    <g class="n be"><rect x="290" y="20" width="240" height="60" rx="8"/><text class="t" x="410" y="44">withUser(userId)</text><text class="s" x="410" y="62">set_config(app.user_id, …, true)</text></g>
+    <g class="n db"><rect x="290" y="120" width="240" height="60" rx="8"/><text class="t" x="410" y="144">auth_* functions</text><text class="s" x="410" y="162">SECURITY DEFINER → app_auth</text></g>
+    <g class="n db"><rect x="290" y="220" width="240" height="60" rx="8"/><text class="t" x="410" y="244">maint_* functions</text><text class="s" x="410" y="262">SECURITY DEFINER → app_maint</text></g>
+    <g class="n ok"><rect x="620" y="14" width="370" height="72" rx="8"/><text class="t" x="805" y="36">documents · versions · chunks · blocks</text><text class="t" x="805" y="54">conversations · messages · citations</text><text class="s" x="805" y="73">RLS: user_id = app.user_id</text></g>
+    <g class="n wn"><rect x="620" y="120" width="370" height="60" rx="8"/><text class="t" x="805" y="144">users · sessions</text><text class="s" x="805" y="162">policy TO app_auth (NOLOGIN)</text></g>
+    <g class="n nt"><rect x="620" y="220" width="370" height="60" rx="8"/><text class="t" x="805" y="244">document_versions (key/status cols)</text><text class="s" x="805" y="262">policy TO app_maint (NOLOGIN)</text></g>
+    <path class="a" d="M210 138L288 58"/><path class="a" d="M210 150H288"/><path class="a" d="M210 165L288 244"/>
+    <path class="a" d="M530 50H618"/><text class="lb" x="574" y="42" text-anchor="middle">FORCED</text>
+    <path class="a" d="M530 150H618"/><path class="a" d="M530 250H618"/>
+    <path class="ab" d="M110 182V202H660V182"/><text class="lb" x="420" y="214" text-anchor="middle" style="fill:#d93a3a">✗ direct: password_hash, sessions denied</text>
+  </svg>
+  <p class="cap">RLS ENABLED + FORCED on every table. No <code>app.user_id</code> → 0 rows. Context is transaction-local → safe with pooled connections. NOLOGIN roles are reachable only through their functions.</p>
+</section>
+</div>
+
+<!-- 6 ROADMAP -->
+<section id="road">
+  <h2><b>6</b>Roadmap</h2>
+  <div class="road">
+    <div class="ms m0"><b>M0</b><span>Repo · DB · roles · RLS · auth functions</span></div><div class="ar">review</div>
+    <div class="ms"><b>M1</b><span>Auth API · sessions</span></div><div class="ar">review</div>
+    <div class="ms"><b>M2</b><span>Storage · upload · quotas · jobs</span></div><div class="ar">review</div>
+    <div class="ms"><b>M3</b><span>PDF extract · chunk · embed</span></div><div class="ar">review</div>
+    <div class="ms"><b>M4</b><span>Retrieval · answer · citations</span></div><div class="ar">review</div>
+    <div class="ms"><b>M5</b><span>Support check · chat UI</span></div><div class="ar">review</div>
+    <div class="ms"><b>M6</b><span>Replace · delete · redact</span></div><div class="ar">review</div>
+    <div class="ms"><b>M7</b><span>Eval + tuning</span></div><div class="ar">review</div>
+    <div class="ms"><b>M8</b><span>README · disclosure · AI notes · demo</span></div>
+  </div>
+  <p class="cap">Strict order: each milestone = implement → run tests → report → commit → <b>review gate</b>. ≈ 18 h AI-assisted.</p>
+</section>
+
+</main>
+</body>
+</html>

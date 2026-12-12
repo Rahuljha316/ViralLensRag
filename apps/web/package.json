@@ -1,0 +1,9 @@
+{
+  "name": "@app/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "echo \"@app/web: skeleton only (Next.js is added in a later milestone)\""
+  }
+}
