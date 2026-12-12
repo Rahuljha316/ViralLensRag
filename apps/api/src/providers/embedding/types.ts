@@ -11,6 +11,8 @@ export interface EmbeddingProvider {
     texts: readonly string[],
     opts?: { signal?: AbortSignal | undefined },
   ): Promise<number[][]>;
+  /** One vector for a search query (`input_type: query`), in the same space as documents. */
+  embedQuery(text: string, opts?: { signal?: AbortSignal | undefined }): Promise<number[]>;
 }
 
 /**

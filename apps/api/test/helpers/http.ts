@@ -3,7 +3,7 @@ import type pg from 'pg';
 import request, { type Response } from 'supertest';
 import { expect } from 'vitest';
 import { createApp } from '../../src/app.js';
-import type { AppConfig } from '../../src/config/appConfig.js';
+import { DEFAULT_CHAT_CONFIG, type AppConfig } from '../../src/config/appConfig.js';
 import { argon2Hasher, type PasswordHasher } from '../../src/modules/auth/passwords.js';
 import { uniqueEmail } from './db.js';
 
@@ -25,6 +25,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       uploadRateLimitPerHour: 1_000,
       transactionTimeoutMs: 60_000,
     },
+    chat: { ...DEFAULT_CHAT_CONFIG, rateLimitPerHour: 1_000 },
     ...overrides,
   };
 }

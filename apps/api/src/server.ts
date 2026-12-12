@@ -1,12 +1,14 @@
 // HTTP entry point: validate config, check the database role, then listen.
-import { appConfigFromEnv } from './config/appConfig.js';
-import { httpEnvSchema, loadDotenv, parseEnv } from './config/env.js';
+import { appConfigFromEnv, chatConfigFromEnv } from './config/appConfig.js';
+import { chatEnvSchema, httpEnvSchema, loadDotenv, parseEnv } from './config/env.js';
 import { createApp } from './app.js';
 import { createPool } from './db/pool.js';
 import { assertRuntimeRoleSafe } from './db/roleCheck.js';
 import { createLogger } from './logger.js';
 import { purgeExpiredSessions } from './modules/auth/repository.js';
 import { JobSender, createBoss, ensureQueues } from './modules/jobs/boss.js';
+import { createEmbeddingProvider } from './providers/embedding/index.js';
+import { createLlmProvider } from './providers/llm/index.js';
 import { LocalDiskStorage } from './storage/LocalDiskStorage.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
@@ -14,6 +16,8 @@ const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 async function main(): Promise<void> {
   loadDotenv();
   const env = parseEnv(httpEnvSchema);
+  // Question answering needs both provider keys (M4).
+  const chatEnv = parseEnv(chatEnvSchema);
   const logger = createLogger(env.LOG_LEVEL);
   const pool = createPool(env.DATABASE_URL_RUNTIME, { applicationName: 'rag-api' });
 
@@ -30,10 +34,12 @@ async function main(): Promise<void> {
 
   const { app, verifier } = createApp({
     pool,
-    config: appConfigFromEnv(env),
+    config: appConfigFromEnv(env, chatConfigFromEnv(chatEnv)),
     logger,
     storage,
     jobs: new JobSender(boss),
+    embedder: createEmbeddingProvider(chatEnv),
+    llm: createLlmProvider(chatEnv),
   });
   await verifier.warmUp();
 

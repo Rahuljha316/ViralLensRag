@@ -108,8 +108,8 @@ export async function seedGraph(
     if (withCitation) {
       citationId = await one(
         `INSERT INTO citations (message_id, user_id, document_id, version_id, chunk_id,
-                                block_start, block_end, page_start, page_end, quoted_text, doc_title, version_no)
-         VALUES ($1, $2, $3, $4, $5, 0, 0, 1, 1, 'Refunds are issued within 30 days.', 'Policy handbook', 1)
+                                block_start, block_end, page_start, page_end, quoted_text, doc_title, version_no, ordinal)
+         VALUES ($1, $2, $3, $4, $5, 0, 0, 1, 1, 'Refunds are issued within 30 days.', 'Policy handbook', 1, 1)
          RETURNING id`,
         [assistantMessageId, userId, documentId, versionId, chunkId],
       );

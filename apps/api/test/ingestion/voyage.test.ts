@@ -205,3 +205,35 @@ describe('Voyage embeddings adapter', () => {
     );
   });
 });
+
+describe('Voyage query embeddings (M4)', () => {
+  it('embeds a query with input_type "query" in the same model and dimensions', async () => {
+    const { p, calls } = provider((c) => okResponse(c.body.input));
+    const v = await p.embedQuery('what is the refund window?');
+    expect(v).toHaveLength(1024);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toMatchObject({
+      input: ['what is the refund window?'],
+      model: 'voyage-4',
+      input_type: 'query',
+      output_dimension: 1024,
+    });
+    // Documents keep input_type "document".
+    await p.embedDocuments(['x']);
+    expect(calls[1]?.body.input_type).toBe('document');
+  });
+
+  it('retries transient failures and reports rejections without the body', async () => {
+    const { p, calls } = provider((c, n) =>
+      n === 1 ? new Response('busy', { status: 503 }) : okResponse(c.body.input),
+    );
+    await expect(p.embedQuery('q')).resolves.toHaveLength(1024);
+    expect(calls).toHaveLength(2);
+
+    const rejected = provider(() => new Response('secret query echoed', { status: 400 }));
+    const err = await rejected.p.embedQuery('secret query').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(EmbeddingError);
+    expect((err as EmbeddingError).transient).toBe(false);
+    expect((err as Error).message).not.toContain('secret');
+  });
+});

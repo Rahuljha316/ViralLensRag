@@ -1,4 +1,4 @@
-import type { HttpEnv } from './env.js';
+import type { ChatEnv, HttpEnv } from './env.js';
 
 /** Upload limits (PLAN.md §9). */
 export interface UploadConfig {
@@ -14,6 +14,44 @@ export interface UploadConfig {
   transactionTimeoutMs: number;
 }
 
+/** Question answering (PLAN.md §12). */
+export interface ChatConfig {
+  /** Candidates taken from each of vector and full-text search. */
+  candidates: number;
+  /** Chunks kept after fusion. */
+  topK: number;
+  /** Reciprocal rank fusion constant. */
+  rrfK: number;
+  /** Early exit floor on cosine similarity when full-text search found nothing. */
+  minSimilarity: number;
+  /** Estimated-token budget for passages sent to the model. */
+  maxPassageTokens: number;
+  maxQuestionChars: number;
+  rateLimitPerHour: number;
+}
+
+export function chatConfigFromEnv(env: ChatEnv): ChatConfig {
+  return {
+    candidates: env.RETRIEVAL_CANDIDATES,
+    topK: env.RETRIEVAL_TOP_K,
+    rrfK: env.RETRIEVAL_RRF_K,
+    minSimilarity: env.RETRIEVAL_MIN_SIMILARITY,
+    maxPassageTokens: env.CONTEXT_MAX_PASSAGE_TOKENS,
+    maxQuestionChars: env.MAX_QUESTION_CHARS,
+    rateLimitPerHour: env.CHAT_RATE_LIMIT_PER_HOUR,
+  };
+}
+
+export const DEFAULT_CHAT_CONFIG: ChatConfig = {
+  candidates: 50,
+  topK: 10,
+  rrfK: 60,
+  minSimilarity: 0.15,
+  maxPassageTokens: 24_000,
+  maxQuestionChars: 2000,
+  rateLimitPerHour: 120,
+};
+
 /** Settings the Express app needs. Built from the environment, or directly in tests. */
 export interface AppConfig {
   /** Secure cookies with the __Host- prefix. True in production. */
@@ -26,6 +64,7 @@ export interface AppConfig {
   loginRateLimitPer15Min: number;
   signupRateLimitPerHour: number;
   uploads: UploadConfig;
+  chat: ChatConfig;
 }
 
 export function parseTrustProxy(value: string): boolean | number | string {
@@ -35,7 +74,7 @@ export function parseTrustProxy(value: string): boolean | number | string {
   return value;
 }
 
-export function appConfigFromEnv(env: HttpEnv): AppConfig {
+export function appConfigFromEnv(env: HttpEnv, chat: ChatConfig = DEFAULT_CHAT_CONFIG): AppConfig {
   return {
     secureCookies: env.NODE_ENV === 'production',
     appOrigins: env.APP_ORIGINS,
@@ -50,5 +89,6 @@ export function appConfigFromEnv(env: HttpEnv): AppConfig {
       uploadRateLimitPerHour: env.UPLOAD_RATE_LIMIT_PER_HOUR,
       transactionTimeoutMs: env.UPLOAD_TRANSACTION_TIMEOUT_SECONDS * 1000,
     },
+    chat,
   };
 }

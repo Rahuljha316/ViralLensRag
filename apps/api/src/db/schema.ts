@@ -131,6 +131,8 @@ export const citations = pgTable('citations', {
   id: uuid('id').primaryKey().defaultRandom(),
   messageId: uuid('message_id').notNull(),
   userId: uuid('user_id').notNull(),
+  /** The [n] marker number in the message text (0007). */
+  ordinal: integer('ordinal').notNull(),
   documentId: uuid('document_id').notNull(),
   versionId: uuid('version_id').notNull(),
   chunkId: uuid('chunk_id').notNull(),

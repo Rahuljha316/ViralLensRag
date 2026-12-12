@@ -535,8 +535,8 @@ describe('replacement: activation switches the searchable version atomically (§
       );
       await client.query(
         `INSERT INTO citations (message_id, user_id, document_id, version_id, chunk_id, block_start, block_end,
-                                page_start, page_end, quoted_text, doc_title, version_no)
-         VALUES ($1, $2, $3, $4, $5, 0, 0, 1, 1, 'quote', 'Handbook', 1)`,
+                                page_start, page_end, quoted_text, doc_title, version_no, ordinal)
+         VALUES ($1, $2, $3, $4, $5, 0, 0, 1, 1, 'quote', 'Handbook', 1, 1)`,
         [a.rows[0]?.id, userId, v1.documentId, v1.versionId, chunk.rows[0]?.id],
       );
       return { question: q.rows[0]?.id, answer: a.rows[0]?.id };

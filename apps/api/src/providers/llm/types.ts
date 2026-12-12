@@ -1,0 +1,89 @@
+/**
+ * LLM provider (PLAN.md §4, §12). The interface is in domain terms so the chat flow can be
+ * tested with a fake. Native citations are Anthropic-specific: another provider would need its
+ * own adapter producing the same `GeneratedAnswer` shape.
+ */
+
+/** One retrieved chunk, sent as one `search_result` block. */
+export interface Passage {
+  /** `chunk:<uuid>`; echoed back in citations. */
+  source: string;
+  /** `<document title> · v<n> · pp.a–b`. */
+  title: string;
+  /** The chunk's blocks (one sentence or one table row each), in order. */
+  blocks: readonly string[];
+}
+
+/** An earlier exchange, for rewriting a follow-up question. */
+export interface HistoryTurn {
+  question: string;
+  /** Null when the answer is not shown to the model (redacted or failed). */
+  answer: string | null;
+}
+
+/** A citation exactly as the provider returned it; validated by the chat module, not here. */
+export interface RawCitation {
+  source: string;
+  searchResultIndex: number;
+  /** Inclusive. */
+  startBlockIndex: number;
+  /** Exclusive. */
+  endBlockIndex: number;
+  citedText: string;
+}
+
+/** A run of answer text and the citations attached to exactly that run. */
+export interface AnswerSegment {
+  text: string;
+  citations: RawCitation[];
+}
+
+export type LlmStopReason = 'end_turn' | 'max_tokens' | 'refusal' | 'other';
+
+export interface GeneratedAnswer {
+  segments: AnswerSegment[];
+  stopReason: LlmStopReason;
+  /** The model that produced the returned text (differs from the requested one after a fallback). */
+  model: string;
+}
+
+export interface RewriteResult {
+  /** The standalone query, or null when the model gave nothing usable. */
+  text: string | null;
+  stopReason: LlmStopReason;
+}
+
+export interface LlmCallOptions {
+  signal?: AbortSignal | undefined;
+}
+
+export interface LlmProvider {
+  readonly model: string;
+  /** Rewrites a follow-up into a standalone search query (effort `low`). */
+  rewriteQuery(
+    input: { history: readonly HistoryTurn[]; question: string },
+    opts?: LlmCallOptions,
+  ): Promise<RewriteResult>;
+  /** Answers from the passages only, with native citations (effort `medium`). */
+  generateAnswer(
+    input: { passages: readonly Passage[]; question: string; standaloneQuery: string | null },
+    opts?: LlmCallOptions,
+  ): Promise<GeneratedAnswer>;
+}
+
+/**
+ * The provider could not produce a response (network, timeout, rate limit, overload, server or
+ * configuration error). Messages are fixed strings: never the request, the response body or the
+ * provider's error text, which can quote input.
+ */
+export class LlmError extends Error {
+  override readonly name = 'LlmError';
+  constructor(
+    message: string,
+    /** Worth retrying later (network, timeout, 429, 5xx/overloaded). */
+    readonly transient: boolean,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}

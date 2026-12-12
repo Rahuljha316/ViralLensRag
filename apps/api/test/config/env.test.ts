@@ -7,9 +7,14 @@ import {
   appEnvSchema,
   dbEnvSchema,
   httpEnvSchema,
+  chatEnvSchema,
   parseEnv,
 } from '../../src/config/env.js';
-import { appConfigFromEnv } from '../../src/config/appConfig.js';
+import {
+  DEFAULT_CHAT_CONFIG,
+  appConfigFromEnv,
+  chatConfigFromEnv,
+} from '../../src/config/appConfig.js';
 
 describe('parseEnv', () => {
   it('parses valid database URLs', () => {
@@ -237,6 +242,45 @@ describe('worker ingestion settings (M3)', () => {
     );
     expect(() => parseEnv(workerEnvSchema, { ...base, EMBEDDING_BATCH_SIZE: '1001' })).toThrow(
       /EMBEDDING_BATCH_SIZE/,
+    );
+  });
+});
+
+describe('chatEnvSchema (question answering, M4)', () => {
+  const keys = { VOYAGE_API_KEY: 'v-key', ANTHROPIC_API_KEY: 'a-key' };
+
+  it('requires both provider keys and never echoes values', () => {
+    expect(() => parseEnv(chatEnvSchema, {})).toThrow(/VOYAGE_API_KEY: is required/);
+    expect(() => parseEnv(chatEnvSchema, {})).toThrow(/ANTHROPIC_API_KEY: is required/);
+    expect(() => parseEnv(chatEnvSchema, { ...keys, RETRIEVAL_TOP_K: 'abc' })).not.toThrow(
+      /a-key|v-key/,
+    );
+  });
+
+  it('defaults follow PLAN.md §12: 50 candidates, top 10, k = 60, medium/low effort', () => {
+    const env = parseEnv(chatEnvSchema, keys);
+    expect(env).toMatchObject({
+      EMBEDDING_MODEL: 'voyage-4',
+      LLM_MODEL: 'claude-opus-5-5',
+      LLM_ANSWER_EFFORT: 'medium',
+      LLM_REWRITE_EFFORT: 'low',
+      LLM_REFUSAL_FALLBACK: 'default',
+      RETRIEVAL_CANDIDATES: 50,
+      RETRIEVAL_TOP_K: 10,
+      RETRIEVAL_RRF_K: 60,
+    });
+    expect(chatConfigFromEnv(env)).toEqual(DEFAULT_CHAT_CONFIG);
+  });
+
+  it('rejects out-of-range settings', () => {
+    expect(() => parseEnv(chatEnvSchema, { ...keys, RETRIEVAL_TOP_K: '0' })).toThrow(
+      /RETRIEVAL_TOP_K/,
+    );
+    expect(() => parseEnv(chatEnvSchema, { ...keys, LLM_ANSWER_EFFORT: 'huge' })).toThrow(
+      /LLM_ANSWER_EFFORT/,
+    );
+    expect(() => parseEnv(chatEnvSchema, { ...keys, EMBEDDING_DIMENSIONS: '512' })).toThrow(
+      /EMBEDDING_DIMENSIONS/,
     );
   });
 });

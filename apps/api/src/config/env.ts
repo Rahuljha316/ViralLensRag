@@ -173,6 +173,38 @@ export const workerEnvSchema = z
   })
   .superRefine(checkUploadTiming);
 
+/**
+ * Question answering in the API process (M4, PLAN.md §12). Parsed separately from httpEnvSchema
+ * so the server can report missing provider keys on their own. EMBEDDING_MODEL must match the
+ * worker's: retrieval searches only chunks recorded with this model.
+ */
+export const chatEnvSchema = z.object({
+  EMBEDDING_PROVIDER: z.enum(['voyage']).default('voyage'),
+  VOYAGE_API_KEY: z.string().min(1),
+  EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
+  EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
+  ANTHROPIC_API_KEY: z.string().min(1),
+  LLM_MODEL: z.string().min(1).default('claude-opus-5-5'),
+  LLM_ANSWER_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+  LLM_REWRITE_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low'),
+  /** Server-side refusal fallback (`fallbacks: "default"`, beta). `off` sends no fallbacks. */
+  LLM_REFUSAL_FALLBACK: z.enum(['default', 'off']).default('default'),
+  LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1024).max(64_000).default(16_000),
+  LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(10).max(600).default(120),
+  /** Candidates from each retriever before fusion (PLAN.md §12 step 4). */
+  RETRIEVAL_CANDIDATES: z.coerce.number().int().min(1).max(200).default(50),
+  /** Chunks kept after reciprocal rank fusion. */
+  RETRIEVAL_TOP_K: z.coerce.number().int().min(1).max(50).default(10),
+  RETRIEVAL_RRF_K: z.coerce.number().int().min(1).max(1000).default(60),
+  /** Early exit: no full-text hit and best cosine similarity below this means "not found". */
+  RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(-1).max(1).default(0.15),
+  /** Estimated-token budget for the passages sent to the model. */
+  CONTEXT_MAX_PASSAGE_TOKENS: z.coerce.number().int().min(1000).max(200_000).default(24_000),
+  MAX_QUESTION_CHARS: z.coerce.number().int().min(100).max(8000).default(2000),
+  CHAT_RATE_LIMIT_PER_HOUR: positiveInt.default(120),
+});
+
+export type ChatEnv = z.infer<typeof chatEnvSchema>;
 export type HttpEnv = z.infer<typeof httpEnvSchema>;
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;
 export type DbEnv = z.infer<typeof dbEnvSchema>;

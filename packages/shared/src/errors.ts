@@ -15,6 +15,7 @@ export const API_ERROR_CODES = [
   'storage_quota_exceeded',
   'upload_timeout',
   'rate_limited',
+  'provider_unavailable',
   'internal_error',
 ] as const;
 

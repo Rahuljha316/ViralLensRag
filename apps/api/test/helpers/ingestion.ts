@@ -70,6 +70,27 @@ export class FakeEmbedder implements EmbeddingProvider {
     if (this.beforeReturn) await this.beforeReturn();
     return texts.map((t) => fakeVector(t));
   }
+
+  /** Queries embedded so far. */
+  queries: string[] = [];
+  /** Vector to return for a query (by exact text); otherwise fakeVector(query). */
+  queryVectors = new Map<string, number[]>();
+  /** Vector for any query not in queryVectors (instead of fakeVector(query)). */
+  defaultQueryVector: number[] | null = null;
+  /** Throw a transient error on the next N query calls. */
+  queryFailures = 0;
+
+  embedQuery(text: string, opts: { signal?: AbortSignal | undefined } = {}): Promise<number[]> {
+    opts.signal?.throwIfAborted();
+    this.queries.push(text);
+    if (this.queryFailures > 0) {
+      this.queryFailures--;
+      return Promise.reject(new EmbeddingError('embedding provider returned HTTP 503', true, 503));
+    }
+    return Promise.resolve(
+      this.queryVectors.get(text) ?? this.defaultQueryVector ?? fakeVector(text),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

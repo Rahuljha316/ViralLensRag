@@ -11,8 +11,10 @@ import { EmbeddingError, assertVectors, type EmbeddingProvider } from './types.j
  * - at most 1,000 inputs and 320K tokens per request for voyage-4 (120K for voyage-4-large);
  *   32K tokens of context per input; 429 when rate limited, 4xx client errors, 5xx server errors.
  *
- * Only chunk text (with its title/section/page prefix) is sent, never the original file.
+ * Only chunk text (with its title/section/page prefix) and query text are sent, never the
+ * original file.
  */
+type InputType = 'document' | 'query';
 export interface VoyageOptions {
   apiKey: string;
   model: string;
@@ -113,19 +115,33 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
   ): Promise<number[][]> {
     const vectors: number[][] = [];
     for (const batch of this.batches(texts)) {
-      vectors.push(...(await this.embedBatch(batch, opts.signal)));
+      vectors.push(...(await this.embedBatch(batch, 'document', opts.signal)));
     }
     assertVectors(vectors, texts.length, this.dimensions);
     return vectors;
   }
 
-  private async embedBatch(input: string[], signal?: AbortSignal): Promise<number[][]> {
+  /** Embeds one search query (`input_type: query`), with the same retries as documents. */
+  async embedQuery(
+    text: string,
+    opts: { signal?: AbortSignal | undefined } = {},
+  ): Promise<number[]> {
+    const [vector] = await this.embedBatch([text], 'query', opts.signal);
+    if (!vector) throw new EmbeddingError('embedding response is missing an input', true);
+    return vector;
+  }
+
+  private async embedBatch(
+    input: string[],
+    inputType: InputType,
+    signal?: AbortSignal,
+  ): Promise<number[][]> {
     let lastError: EmbeddingError | undefined;
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
       signal?.throwIfAborted();
       let retryAfterMs: number | undefined;
       try {
-        return await this.request(input, signal);
+        return await this.request(input, inputType, signal);
       } catch (err) {
         if (signal?.aborted) throw signal.reason as Error;
         if (!(err instanceof EmbeddingError) || !err.transient) throw err;
@@ -140,7 +156,11 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
     throw lastError ?? new EmbeddingError('embedding failed', true);
   }
 
-  private async request(input: string[], signal?: AbortSignal): Promise<number[][]> {
+  private async request(
+    input: string[],
+    inputType: InputType,
+    signal?: AbortSignal,
+  ): Promise<number[][]> {
     const timeout = AbortSignal.timeout(this.requestTimeoutMs);
     let res: Response;
     try {
@@ -153,7 +173,7 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
         body: JSON.stringify({
           input,
           model: this.model,
-          input_type: 'document',
+          input_type: inputType,
           output_dimension: this.dimensions,
           output_dtype: 'float',
           truncation: true,

@@ -17,6 +17,7 @@
     "smoke:voyage": "tsx scripts/voyage-smoke.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@app/shared": "workspace:*",
     "@node-rs/argon2": "^2.2.2",
     "cookie-parser": "^1.4.7",

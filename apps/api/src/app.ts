@@ -10,8 +10,11 @@ import { originCheck } from './http/originCheck.js';
 import { createLogger } from './logger.js';
 import { CredentialVerifier, argon2Hasher, type PasswordHasher } from './modules/auth/passwords.js';
 import { authRouter } from './modules/auth/routes.js';
+import { chatRouter } from './modules/chat/routes.js';
 import { documentsRouter } from './modules/documents/routes.js';
 import type { JobSender } from './modules/jobs/boss.js';
+import type { EmbeddingProvider } from './providers/embedding/types.js';
+import type { LlmProvider } from './providers/llm/types.js';
 import type { StorageAdapter } from './storage/StorageAdapter.js';
 
 export interface AppDeps {
@@ -26,6 +29,12 @@ export interface AppDeps {
    */
   storage?: StorageAdapter;
   jobs?: JobSender;
+  /**
+   * Query embedder and LLM for question answering (M4). The server always passes both; without
+   * them /api/conversations is absent.
+   */
+  embedder?: EmbeddingProvider;
+  llm?: LlmProvider;
 }
 
 export function createApp({
@@ -35,6 +44,8 @@ export function createApp({
   hasher = argon2Hasher,
   storage,
   jobs,
+  embedder,
+  llm,
 }: AppDeps): {
   app: Express;
   verifier: CredentialVerifier;
@@ -74,6 +85,9 @@ export function createApp({
   app.use('/api/auth', authRouter({ pool, config, hasher, verifier }));
   if (storage && jobs) {
     app.use('/api/documents', documentsRouter({ pool, config, storage, jobs, logger }));
+  }
+  if (embedder && llm) {
+    app.use('/api/conversations', chatRouter({ pool, config, embedder, llm, logger }));
   }
 
   app.use(notFoundHandler);

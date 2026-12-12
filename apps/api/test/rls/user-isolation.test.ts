@@ -148,8 +148,8 @@ describe('user-owned tables', () => {
       [
         'citations',
         `INSERT INTO citations (message_id, user_id, document_id, version_id, chunk_id, block_start,
-                                block_end, page_start, page_end, quoted_text, doc_title, version_no)
-         VALUES ($1, $2, $3, $4, $5, 0, 0, 1, 1, 'x', 'x', 1)`,
+                                block_end, page_start, page_end, quoted_text, doc_title, version_no, ordinal)
+         VALUES ($1, $2, $3, $4, $5, 0, 0, 1, 1, 'x', 'x', 1, 1)`,
         [a.assistantMessageId, a.userId, a.documentId, a.versionId, a.chunkId],
       ],
     ];
@@ -191,8 +191,8 @@ describe('user-owned tables', () => {
       ],
       [
         `INSERT INTO citations (message_id, user_id, document_id, version_id, chunk_id, block_start,
-                                block_end, page_start, page_end, quoted_text, doc_title, version_no)
-         VALUES ($1, $2, $3, $4, $5, 0, 0, 1, 1, 'x', 'x', 1)`,
+                                block_end, page_start, page_end, quoted_text, doc_title, version_no, ordinal)
+         VALUES ($1, $2, $3, $4, $5, 0, 0, 1, 1, 'x', 'x', 1, 2)`,
         [b.assistantMessageId, b.userId, a.documentId, a.versionId, a.chunkId],
       ],
       // Pointing B's document at A's version.

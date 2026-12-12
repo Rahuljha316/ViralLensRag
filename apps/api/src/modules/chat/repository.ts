@@ -1,0 +1,411 @@
+import type { Citation, ConversationSummary, Message, MessageOutcome } from '@app/shared';
+import type { UserTx } from '../../db/withUser.js';
+import type { HistoryTurn } from '../../providers/llm/types.js';
+import { redactionNotice, type RedactionReason } from '../documents/redaction.js';
+import type { MappedCitation } from './citations.js';
+
+/**
+ * Conversation persistence (PLAN.md §12 step 9). Every function runs in the caller's `withUser`
+ * transaction, so RLS confines it to the caller; queries also filter on the user explicitly.
+ */
+
+/** Earlier exchanges sent to the query rewrite (PLAN.md §12 step 2). */
+export const HISTORY_TURNS = 3;
+/** Each earlier question/answer is cut to this many characters for the rewrite. */
+export const HISTORY_TEXT_CHARS = 2000;
+
+const VISIBLE_OUTCOMES: readonly MessageOutcome[] = ['answered', 'partial', 'conflict'];
+
+function iso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function cut(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : `${chars.slice(0, max).join('')}…`;
+}
+
+/** Removes [n] citation markers: they mean nothing outside the original answer. */
+export function stripMarkers(text: string): string {
+  return text.replace(/ ?(\[\d+\])+/g, '');
+}
+
+export async function getConversation(
+  tx: UserTx,
+  conversationId: string,
+): Promise<ConversationSummary | null> {
+  const { rows } = await tx.client.query<{
+    id: string;
+    title: string;
+    created_at: Date;
+    updated_at: Date;
+  }>(
+    `SELECT id, title, created_at, updated_at FROM public.conversations
+      WHERE id = $1 AND user_id = $2`,
+    [conversationId, tx.userId],
+  );
+  const r = rows[0];
+  return r
+    ? { id: r.id, title: r.title, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) }
+    : null;
+}
+
+export async function listConversations(tx: UserTx): Promise<ConversationSummary[]> {
+  const { rows } = await tx.client.query<{
+    id: string;
+    title: string;
+    created_at: Date;
+    updated_at: Date;
+  }>(
+    `SELECT id, title, created_at, updated_at FROM public.conversations
+      WHERE user_id = $1 ORDER BY updated_at DESC, id`,
+    [tx.userId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  }));
+}
+
+/**
+ * The last `HISTORY_TURNS` exchanges, oldest first. A question is always kept (it is the user's
+ * own text); its answer is included only if it was a shown answer, so redacted, failed and
+ * not-found answers never reach the model (PLAN.md §11). Exchanges whose answer was redacted are
+ * skipped entirely: they are no longer part of the visible conversation's substance.
+ */
+export async function loadHistory(tx: UserTx, conversationId: string): Promise<HistoryTurn[]> {
+  const { rows } = await tx.client.query<{
+    role: 'user' | 'assistant';
+    content: string;
+    outcome: MessageOutcome | null;
+  }>(
+    `SELECT role, content, outcome FROM (
+       SELECT role, content, outcome, created_at, id,
+              CASE role WHEN 'user' THEN 0 ELSE 1 END AS role_order
+         FROM public.messages
+        WHERE conversation_id = $1 AND user_id = $2
+        ORDER BY created_at DESC, role_order DESC, id DESC
+        LIMIT $3
+     ) recent
+     ORDER BY created_at, role_order, id`,
+    [conversationId, tx.userId, HISTORY_TURNS * 4],
+  );
+  const turns: HistoryTurn[] = [];
+  let pending: string | null = null;
+  for (const r of rows) {
+    if (r.role === 'user') {
+      if (pending !== null) turns.push({ question: pending, answer: null });
+      pending = r.content;
+      continue;
+    }
+    if (pending === null) continue;
+    if (r.outcome !== 'redacted') {
+      const shown = r.outcome !== null && VISIBLE_OUTCOMES.includes(r.outcome);
+      turns.push({
+        question: cut(pending, HISTORY_TEXT_CHARS),
+        answer: shown ? cut(stripMarkers(r.content), HISTORY_TEXT_CHARS) : null,
+      });
+    }
+    pending = null;
+  }
+  return turns.slice(-HISTORY_TURNS);
+}
+
+export interface DocumentStatus {
+  /** Documents with a searchable (current) version. */
+  ready: number;
+  /** Documents with a version still queued or processing. */
+  pending: number;
+}
+
+export async function documentStatus(tx: UserTx): Promise<DocumentStatus> {
+  const { rows } = await tx.client.query<{ ready: number; pending: number }>(
+    `SELECT
+       (SELECT count(*) FROM public.documents
+         WHERE user_id = $1 AND current_version_id IS NOT NULL)::int AS ready,
+       (SELECT count(DISTINCT document_id) FROM public.document_versions
+         WHERE user_id = $1 AND status IN ('queued', 'processing'))::int AS pending`,
+    [tx.userId],
+  );
+  return { ready: rows[0]?.ready ?? 0, pending: rows[0]?.pending ?? 0 };
+}
+
+/** What the answering pipeline decided; persisted by `saveExchange`. */
+export interface AnswerDraft {
+  outcome: Exclude<MessageOutcome, 'redacted'>;
+  content: string;
+  missing: string[];
+  citations: MappedCitation[];
+  /** Ids and scores only: never text (PLAN.md §5). */
+  retrievalMeta: Record<string, unknown> | null;
+}
+
+export type StaleCheck = { stale: false } | { stale: true; reason: RedactionReason; title: string };
+
+/**
+ * Save-time check (PLAN.md §11): every cited document must still exist and the cited version must
+ * still be its current version. The cited documents are locked FOR SHARE until COMMIT, so an
+ * activation or deletion (which locks the document FOR UPDATE) either finished before this check
+ * (and is seen here) or waits until the answer is saved (and then redacts it).
+ */
+export async function checkCitationsCurrent(
+  tx: UserTx,
+  citations: readonly MappedCitation[],
+): Promise<StaleCheck> {
+  if (citations.length === 0) return { stale: false };
+  const docIds = [...new Set(citations.map((c) => c.documentId))].sort();
+  const { rows } = await tx.client.query<{ id: string; current_version_id: string | null }>(
+    `SELECT id, current_version_id FROM public.documents
+      WHERE user_id = $1 AND id = ANY ($2::uuid[])
+      ORDER BY id
+      FOR SHARE`,
+    [tx.userId, docIds],
+  );
+  const current = new Map(rows.map((r) => [r.id, r.current_version_id]));
+  for (const c of citations) {
+    if (!current.has(c.documentId)) {
+      return { stale: true, reason: 'source_deleted', title: c.documentTitle };
+    }
+    if (current.get(c.documentId) !== c.versionId) {
+      return { stale: true, reason: 'source_replaced', title: c.documentTitle };
+    }
+  }
+  const chunkIds = [...new Set(citations.map((c) => c.chunkId))];
+  const found = await tx.client.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM public.chunks WHERE user_id = $1 AND id = ANY ($2::uuid[])`,
+    [tx.userId, chunkIds],
+  );
+  if ((found.rows[0]?.n ?? 0) !== chunkIds.length) {
+    const first = citations[0] as MappedCitation;
+    return { stale: true, reason: 'source_replaced', title: first.documentTitle };
+  }
+  return { stale: false };
+}
+
+export interface SavedExchange {
+  conversation: ConversationSummary;
+  question: Message;
+  answer: Message;
+}
+
+/** Conversation title from the first question: one line, at most 200 characters. */
+export function titleFromQuestion(question: string): string {
+  const oneLine = question.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(oneLine);
+  return chars.length <= 200 ? oneLine : `${chars.slice(0, 199).join('')}…`;
+}
+
+/**
+ * Saves the question and its answer together, in one transaction (PLAN.md §12 step 9): a
+ * conversation never holds a question without its answer. With `conversationId` null a new
+ * conversation is created. The conversation row is locked first, so concurrent questions in one
+ * conversation are saved one exchange at a time and each exchange stays contiguous. Returns null
+ * when the conversation no longer exists.
+ */
+export async function saveExchange(
+  tx: UserTx,
+  conversationId: string | null,
+  question: string,
+  draft: AnswerDraft,
+): Promise<SavedExchange | null> {
+  const { client, userId } = tx;
+  let convId: string;
+  if (conversationId === null) {
+    const created = await client.query<{ id: string }>(
+      `INSERT INTO public.conversations (user_id, title) VALUES ($1, $2) RETURNING id`,
+      [userId, titleFromQuestion(question)],
+    );
+    convId = (created.rows[0] as { id: string }).id;
+  } else {
+    const locked = await client.query(
+      `SELECT id FROM public.conversations WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+      [conversationId, userId],
+    );
+    if (locked.rowCount === 0) return null;
+    convId = conversationId;
+  }
+
+  const stale = await checkCitationsCurrent(tx, draft.citations);
+  const final = stale.stale
+    ? {
+        outcome: 'redacted' as const,
+        redactionReason: stale.reason,
+        content: redactionNotice(stale.reason, stale.title),
+        missing: [] as string[],
+        citations: [] as MappedCitation[],
+        retrievalMeta: null,
+      }
+    : { ...draft, redactionReason: null };
+
+  // clock_timestamp(), not now(): both rows are in one transaction, and the question must sort
+  // before its answer.
+  const q = await client.query<{ id: string; created_at: Date }>(
+    `INSERT INTO public.messages (conversation_id, user_id, role, content, created_at)
+     VALUES ($1, $2, 'user', $3, clock_timestamp()) RETURNING id, created_at`,
+    [convId, userId, question],
+  );
+  const a = await client.query<{ id: string; created_at: Date }>(
+    `INSERT INTO public.messages
+       (conversation_id, user_id, role, content, outcome, redaction_reason, missing_info,
+        retrieval_meta, created_at)
+     VALUES ($1, $2, 'assistant', $3, $4, $5, $6::text[], $7::jsonb, clock_timestamp())
+     RETURNING id, created_at`,
+    [
+      convId,
+      userId,
+      final.content,
+      final.outcome,
+      final.redactionReason,
+      final.missing,
+      final.retrievalMeta === null ? null : JSON.stringify(final.retrievalMeta),
+    ],
+  );
+  const qRow = q.rows[0] as { id: string; created_at: Date };
+  const aRow = a.rows[0] as { id: string; created_at: Date };
+
+  if (final.citations.length > 0) {
+    await client.query(
+      `INSERT INTO public.citations
+         (message_id, user_id, ordinal, document_id, version_id, chunk_id, block_start, block_end,
+          page_start, page_end, quoted_text, doc_title, version_no)
+       SELECT $1, $2, r.ordinal, r.document_id, r.version_id, r.chunk_id, r.block_start,
+              r.block_end, r.page_start, r.page_end, r.quoted_text, r.doc_title, r.version_no
+         FROM jsonb_to_recordset($3::jsonb) AS r(
+           ordinal int, document_id uuid, version_id uuid, chunk_id uuid, block_start int,
+           block_end int, page_start int, page_end int, quoted_text text, doc_title text,
+           version_no int)`,
+      [
+        aRow.id,
+        userId,
+        JSON.stringify(
+          final.citations.map((c, i) => ({
+            ordinal: i + 1,
+            document_id: c.documentId,
+            version_id: c.versionId,
+            chunk_id: c.chunkId,
+            block_start: c.blockStart,
+            block_end: c.blockEnd,
+            page_start: c.pageStart,
+            page_end: c.pageEnd,
+            quoted_text: c.quotedText,
+            doc_title: c.documentTitle,
+            version_no: c.versionNo,
+          })),
+        ),
+      ],
+    );
+  }
+
+  await client.query(
+    `UPDATE public.conversations SET updated_at = clock_timestamp() WHERE id = $1 AND user_id = $2`,
+    [convId, userId],
+  );
+  const conversation = await getConversation(tx, convId);
+  if (!conversation) throw new Error('saved conversation not visible');
+
+  const citations: Citation[] = final.citations.map((c, i) => toCitationDto(c, i + 1));
+  return {
+    conversation,
+    question: {
+      id: qRow.id,
+      role: 'user',
+      content: question,
+      outcome: null,
+      redactionReason: null,
+      missingInfo: [],
+      citations: [],
+      createdAt: iso(qRow.created_at),
+    },
+    answer: {
+      id: aRow.id,
+      role: 'assistant',
+      content: final.content,
+      outcome: final.outcome,
+      redactionReason: final.redactionReason,
+      missingInfo: final.missing,
+      citations,
+      createdAt: iso(aRow.created_at),
+    },
+  };
+}
+
+function toCitationDto(c: MappedCitation, ordinal: number): Citation {
+  return {
+    ordinal,
+    documentId: c.documentId,
+    versionId: c.versionId,
+    chunkId: c.chunkId,
+    documentTitle: c.documentTitle,
+    versionNo: c.versionNo,
+    pageStart: c.pageStart,
+    pageEnd: c.pageEnd,
+    quotedText: c.quotedText,
+  };
+}
+
+/** All messages of a conversation with their citations, in order. */
+export async function listMessages(tx: UserTx, conversationId: string): Promise<Message[]> {
+  const { rows } = await tx.client.query<{
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    outcome: MessageOutcome | null;
+    redaction_reason: 'source_deleted' | 'source_replaced' | null;
+    missing_info: string[];
+    created_at: Date;
+  }>(
+    `SELECT id, role, content, outcome, redaction_reason, missing_info, created_at
+       FROM public.messages
+      WHERE conversation_id = $1 AND user_id = $2
+      ORDER BY created_at, CASE role WHEN 'user' THEN 0 ELSE 1 END, id`,
+    [conversationId, tx.userId],
+  );
+  const cites = await tx.client.query<{
+    message_id: string;
+    ordinal: number;
+    document_id: string;
+    version_id: string;
+    chunk_id: string;
+    doc_title: string;
+    version_no: number;
+    page_start: number;
+    page_end: number;
+    quoted_text: string;
+  }>(
+    `SELECT c.message_id, c.ordinal, c.document_id, c.version_id, c.chunk_id, c.doc_title,
+            c.version_no, c.page_start, c.page_end, c.quoted_text
+       FROM public.citations c
+       JOIN public.messages m ON m.id = c.message_id AND m.user_id = c.user_id
+      WHERE m.conversation_id = $1 AND c.user_id = $2
+      ORDER BY c.message_id, c.ordinal`,
+    [conversationId, tx.userId],
+  );
+  const byMessage = new Map<string, Citation[]>();
+  for (const c of cites.rows) {
+    const list = byMessage.get(c.message_id) ?? [];
+    list.push({
+      ordinal: c.ordinal,
+      documentId: c.document_id,
+      versionId: c.version_id,
+      chunkId: c.chunk_id,
+      documentTitle: c.doc_title,
+      versionNo: c.version_no,
+      pageStart: c.page_start,
+      pageEnd: c.page_end,
+      quotedText: c.quoted_text,
+    });
+    byMessage.set(c.message_id, list);
+  }
+  return rows.map((r) => ({
+    id: r.id,
+    role: r.role,
+    content: r.content,
+    outcome: r.outcome,
+    redactionReason: r.redaction_reason,
+    missingInfo: r.missing_info,
+    citations: byMessage.get(r.id) ?? [],
+    createdAt: iso(r.created_at),
+  }));
+}
