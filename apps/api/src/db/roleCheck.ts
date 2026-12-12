@@ -24,7 +24,7 @@ interface RoleRow {
 }
 
 const ROLE_CHECK_SQL = `
-  WITH me AS (SELECT oid, * FROM pg_catalog.pg_roles WHERE rolname = current_user)
+  WITH me AS (SELECT * FROM pg_catalog.pg_roles WHERE rolname = current_user)
   SELECT
     me.rolname AS role,
     me.rolsuper, me.rolbypassrls, me.rolcreaterole, me.rolcreatedb, me.rolreplication,
@@ -36,7 +36,7 @@ const ROLE_CHECK_SQL = `
     ARRAY(
       SELECT n.nspname || '.' || c.relname FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relowner = me.oid ORDER BY 1
+      WHERE c.relowner = me.oid AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') ORDER BY 1
     ) AS owned_relations,
     ARRAY(
       SELECT n.nspname || '.' || p.proname FROM pg_catalog.pg_proc p

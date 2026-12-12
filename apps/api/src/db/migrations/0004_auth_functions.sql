@@ -97,19 +97,9 @@ AS $$
 $$;
 
 -- ---------------------------------------------------------------------------------------------
--- Ownership and privileges. ALTER ... OWNER TO needs the new owner to have CREATE on the schema;
+-- Privileges. ALTER ... OWNER TO (at the end) needs the new owner to have CREATE on the schema;
 -- grant it only for the duration of the ownership transfer.
 -- ---------------------------------------------------------------------------------------------
-GRANT CREATE ON SCHEMA public TO app_auth;
-
-ALTER FUNCTION public.auth_create_user(citext, text)                         OWNER TO app_auth;
-ALTER FUNCTION public.auth_get_credentials(citext)                           OWNER TO app_auth;
-ALTER FUNCTION public.auth_create_session(bytea, uuid, timestamptz)          OWNER TO app_auth;
-ALTER FUNCTION public.auth_resolve_session(bytea, interval)                  OWNER TO app_auth;
-ALTER FUNCTION public.auth_delete_session(bytea)                             OWNER TO app_auth;
-ALTER FUNCTION public.auth_purge_expired_sessions()                          OWNER TO app_auth;
-
-REVOKE CREATE ON SCHEMA public FROM app_auth;
 
 REVOKE EXECUTE ON FUNCTION
   public.auth_create_user(citext, text),
@@ -128,3 +118,16 @@ GRANT EXECUTE ON FUNCTION
   public.auth_delete_session(bytea),
   public.auth_purge_expired_sessions()
 TO app_runtime;
+
+-- Transfer ownership last: once app_auth/app_maint own the functions, app_owner (SET but no
+-- INHERIT on those roles) can no longer change their privileges. ALTER OWNER carries the ACL over.
+GRANT CREATE ON SCHEMA public TO app_auth;
+
+ALTER FUNCTION public.auth_create_user(citext, text)                         OWNER TO app_auth;
+ALTER FUNCTION public.auth_get_credentials(citext)                           OWNER TO app_auth;
+ALTER FUNCTION public.auth_create_session(bytea, uuid, timestamptz)          OWNER TO app_auth;
+ALTER FUNCTION public.auth_resolve_session(bytea, interval)                  OWNER TO app_auth;
+ALTER FUNCTION public.auth_delete_session(bytea)                             OWNER TO app_auth;
+ALTER FUNCTION public.auth_purge_expired_sessions()                          OWNER TO app_auth;
+
+REVOKE CREATE ON SCHEMA public FROM app_auth;

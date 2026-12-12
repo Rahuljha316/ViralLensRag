@@ -30,4 +30,11 @@ REVOKE ALL ON DATABASE rag      FROM PUBLIC;
 REVOKE ALL ON DATABASE rag_test FROM PUBLIC;
 GRANT CONNECT ON DATABASE rag      TO app_runtime;
 GRANT CONNECT ON DATABASE rag_test TO app_runtime;
+
+-- pgvector is not a trusted extension: only a superuser can create it. citext and pgcrypto are
+-- trusted and are created by migrations as app_owner.
+\connect rag
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
+\connect rag_test
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 SQL

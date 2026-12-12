@@ -25,10 +25,6 @@ AS $$
   WHERE v.storage_key = ANY (p_keys)
 $$;
 
-GRANT CREATE ON SCHEMA public TO app_maint;
-ALTER FUNCTION public.maint_stale_versions(interval)         OWNER TO app_maint;
-ALTER FUNCTION public.maint_referenced_storage_keys(text[])  OWNER TO app_maint;
-REVOKE CREATE ON SCHEMA public FROM app_maint;
 
 REVOKE EXECUTE ON FUNCTION
   public.maint_stale_versions(interval),
@@ -39,3 +35,10 @@ GRANT EXECUTE ON FUNCTION
   public.maint_stale_versions(interval),
   public.maint_referenced_storage_keys(text[])
 TO app_runtime;
+
+-- Transfer ownership last: once app_auth/app_maint own the functions, app_owner (SET but no
+-- INHERIT on those roles) can no longer change their privileges. ALTER OWNER carries the ACL over.
+GRANT CREATE ON SCHEMA public TO app_maint;
+ALTER FUNCTION public.maint_stale_versions(interval)         OWNER TO app_maint;
+ALTER FUNCTION public.maint_referenced_storage_keys(text[])  OWNER TO app_maint;
+REVOKE CREATE ON SCHEMA public FROM app_maint;

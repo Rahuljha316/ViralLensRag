@@ -1,6 +1,6 @@
 // M0 test 1: catalog-level security properties.
 import { afterAll, describe, expect, it } from 'vitest';
-import { ALL_TABLES, runtimePool } from '../helpers/db.js';
+import { ALL_TABLES, PERMISSION_DENIED, expectSqlState, runtimePool } from '../helpers/db.js';
 
 const pool = runtimePool();
 afterAll(() => pool.end());
@@ -61,6 +61,12 @@ describe('catalog', () => {
       types: 0,
       memberships: 0,
     });
+  });
+
+  it('app_runtime cannot SET ROLE to any privileged role', async () => {
+    for (const role of ['app_owner', 'app_auth', 'app_maint', 'postgres']) {
+      await expectSqlState(pool.query(`SET ROLE ${role}`), PERMISSION_DENIED);
+    }
   });
 
   it('app_auth and app_maint cannot log in and cannot bypass RLS', async () => {
@@ -134,25 +140,50 @@ describe('catalog', () => {
     expect(rows[0]).toEqual({ public_create: false, pgboss_create: false, temp: false });
   });
 
-  it('V4: column grants are exactly as designed', async () => {
-    const { rows } = await pool.query<{ grantee: string; table_name: string; cols: string[] }>(`
-      SELECT grantee, table_name, array_agg(column_name::text ORDER BY column_name) AS cols
-      FROM information_schema.column_privileges
-      WHERE table_schema = 'public' AND privilege_type = 'SELECT'
-        AND grantee IN ('app_runtime', 'app_maint')
-        AND table_name IN ('users', 'sessions', 'document_versions')
-      GROUP BY grantee, table_name ORDER BY grantee, table_name`);
-    const byKey = Object.fromEntries(rows.map((r) => [`${r.grantee}.${r.table_name}`, r.cols]));
-    expect(byKey['app_runtime.users']).toEqual(['created_at', 'email', 'id']);
-    expect(byKey['app_runtime.sessions']).toBeUndefined();
-    expect(byKey['app_maint.document_versions']).toEqual([
-      'id',
-      'status',
-      'storage_key',
-      'updated_at',
-      'user_id',
-    ]);
-    expect(byKey['app_maint.users']).toBeUndefined();
+  it('V4: table and column grants are exactly as designed', async () => {
+    // has_*_privilege reads the real ACLs; information_schema hides grants to roles the
+    // current user is not a member of.
+    const { rows } = await pool.query<{
+      role: string;
+      tbl: string;
+      cols: string[];
+      table_privs: string[];
+    }>(`
+      SELECT r.role, t.tbl,
+        ARRAY(
+          SELECT a.attname::text FROM pg_attribute a
+          WHERE a.attrelid = format('public.%I', t.tbl)::regclass
+            AND a.attnum > 0 AND NOT a.attisdropped
+            AND has_column_privilege(r.role, format('public.%I', t.tbl), a.attname, 'SELECT')
+          ORDER BY 1
+        ) AS cols,
+        ARRAY(
+          SELECT p FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE',
+                                     'REFERENCES', 'TRIGGER']) AS p
+          WHERE has_table_privilege(r.role, format('public.%I', t.tbl), p)
+        ) AS table_privs
+      FROM unnest(ARRAY['app_runtime', 'app_auth', 'app_maint']) AS r(role)
+      CROSS JOIN unnest(ARRAY['users', 'sessions', 'document_versions']) AS t(tbl)`);
+    const g = Object.fromEntries(
+      rows.map((r) => [`${r.role}.${r.tbl}`, { cols: r.cols, table: r.table_privs }]),
+    );
+    const DML = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+    const none = { cols: [], table: [] };
+
+    expect(g['app_runtime.users']).toEqual({ cols: ['created_at', 'email', 'id'], table: [] });
+    expect(g['app_runtime.sessions']).toEqual(none);
+    expect(g['app_runtime.document_versions']?.table).toEqual(DML);
+
+    expect(g['app_auth.users']?.table).toEqual(DML);
+    expect(g['app_auth.sessions']?.table).toEqual(DML);
+    expect(g['app_auth.document_versions']).toEqual(none);
+
+    expect(g['app_maint.users']).toEqual(none);
+    expect(g['app_maint.sessions']).toEqual(none);
+    expect(g['app_maint.document_versions']).toEqual({
+      cols: ['id', 'status', 'storage_key', 'updated_at', 'user_id'],
+      table: [],
+    });
   });
 
   it('V12: pgvector >= 0.8 with hnsw.iterative_scan available to the runtime role', async () => {

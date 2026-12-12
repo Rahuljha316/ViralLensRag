@@ -3,7 +3,7 @@
 -- Transaction-local user context. Missing or empty setting gives NULL, which matches no rows.
 CREATE FUNCTION public.app_current_user() RETURNS uuid
 LANGUAGE sql STABLE PARALLEL SAFE
-AS $$ SELECT pg_catalog.nullif(pg_catalog.current_setting('app.user_id', true), '')::uuid $$;
+AS $$ SELECT NULLIF(pg_catalog.current_setting('app.user_id', true), '')::uuid $$;
 
 REVOKE EXECUTE ON FUNCTION public.app_current_user() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.app_current_user() TO app_runtime;

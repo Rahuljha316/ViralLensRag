@@ -32,6 +32,8 @@ $$;
 
 CREATE EXTENSION IF NOT EXISTS citext   WITH SCHEMA public;
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
+-- vector is not a trusted extension, so the bootstrap script creates it as superuser.
+-- This statement is then a no-op; on a database without it, it fails with a clear error.
 CREATE EXTENSION IF NOT EXISTS vector   WITH SCHEMA public;
 
 -- Nobody but the owner creates objects in public; the three application roles may only use it.

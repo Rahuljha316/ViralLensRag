@@ -51,13 +51,13 @@ describe('users and sessions as app_runtime', () => {
       pool.query("INSERT INTO users (email, password_hash) VALUES ('x@example.test', 'h')"),
       PERMISSION_DENIED,
     );
-    await withUser(pool, userA, async ({ client }) => {
+    // One statement per transaction: a failed statement aborts the rest of its transaction.
+    for (const sql of ["UPDATE users SET email = 'y@example.test'", 'DELETE FROM users']) {
       await expectSqlState(
-        client.query("UPDATE users SET email = 'y@example.test'"),
+        withUser(pool, userA, ({ client }) => client.query(sql)),
         PERMISSION_DENIED,
       );
-      await expectSqlState(client.query('DELETE FROM users'), PERMISSION_DENIED);
-    });
+    }
   });
 
   it('sees no users without a user context', async () => {
