@@ -214,6 +214,57 @@ describe('real-world brief PDF', async () => {
     expect(sections).toContain('What to submit');
     expect(findBlock(doc, 'Keep secrets out of the repo.')[0]?.page).toBe(2);
   });
+
+  it('reads the "Item | Details" table, including the row whose label is centred beside a wrapped cell', () => {
+    const tables = doc.chunks.filter((c) => c.kind === 'table');
+    expect(tables).toHaveLength(1);
+    expect(tables[0]?.blocks).toEqual([
+      { text: 'Item | Details', page: 1 },
+      { text: 'Deadline | 48 hours from receiving this brief', page: 1 },
+      {
+        text: 'Stack | TypeScript throughout: a Next.js and Tailwind CSS frontend, an Express backend. Everything else is your choice',
+        page: 1,
+      },
+      { text: 'AI tools | Expected. Use Claude Code, Cursor or anything else', page: 1 },
+    ]);
+    // The table's text is not duplicated in prose.
+    const prose = doc.chunks
+      .filter((c) => c.kind === 'text')
+      .map((c) => c.content)
+      .join('\n');
+    expect(prose).not.toContain('48 hours');
+  });
+});
+
+describe('table with wrapped cells, centred labels and padded rows (Chrome)', async () => {
+  const doc = await process(await readFixture('wrapped-table.pdf'), 'Service Levels');
+
+  it('reads every row whole, whatever the line layout of its cells', () => {
+    const tables = doc.chunks.filter((c) => c.kind === 'table');
+    expect(tables).toHaveLength(1);
+    expect(tables[0]?.blocks.map((b) => b.text)).toEqual([
+      'Service | Commitment',
+      // The label wraps at its hyphen; a line-end hyphen is read as hyphenation (documented).
+      'Order cutoff | Orders placed before 14:00 ship the same working day',
+      'Delivery | Mainland deliveries arrive within two working days of dispatch; island deliveries within four working days, weather permitting',
+      'Returns | Collected within five working days of the return being authorised',
+      'Support | Telephone support from 08:00 to 18:00 on working days, with a call-back within two hours when lines are busy',
+    ]);
+  });
+
+  it('prose before and after the table stays prose, with whole sentences', () => {
+    expect(findBlock(doc, 'The table below sets out the service levels')).toHaveLength(1);
+    expect(findBlock(doc, 'Service levels do not apply during force majeure events.')).toHaveLength(
+      1,
+    );
+    const [closing] = findBlock(doc, 'Account managers review');
+    expect(closing?.text).toBe(
+      'Account managers review the service levels with each customer at the annual account review, and record any agreed exceptions in the customer file.',
+    );
+    for (const c of doc.chunks.filter((x) => x.kind === 'text')) {
+      expect(c.content).not.toContain('|');
+    }
+  });
 });
 
 describe('page classification boundaries (PLAN.md §10)', () => {

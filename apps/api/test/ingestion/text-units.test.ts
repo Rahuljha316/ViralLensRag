@@ -25,7 +25,9 @@ import {
 import { MAX_BLOCK_CHARS, splitSentences } from '../../src/modules/ingestion/text/sentences.js';
 import {
   buildElements,
+  findTableRegions,
   findTables,
+  groupRows,
   joinLines,
   type Element,
 } from '../../src/modules/ingestion/text/structure.js';
@@ -453,5 +455,141 @@ describe('skipped-page warning (shared)', () => {
       'Page 2 contains no extractable text (possibly scanned) and is not searchable.',
     );
     expect(skippedPagesWarning([])).toBeNull();
+  });
+});
+
+describe('tables with wrapped cells (brief "Item | Details" layout)', () => {
+  /** A line with explicit cells: [text, x0, x1]. */
+  const at = (y: number, cells: Array<[string, number, number]>, size = 11): Line => ({
+    page: 1,
+    y,
+    fontSize: size,
+    x0: cells[0]?.[1] ?? 0,
+    x1: cells[cells.length - 1]?.[2] ?? 0,
+    cells: cells.map(([text, x0, x1]) => ({ text, x0, x1 })),
+    text: cells.map((c) => c[0]).join(' '),
+  });
+
+  // The brief's table, coordinates as extracted: centred headers, 41 pt row padding, and the
+  // "Stack" label vertically centred between the two lines of its cell.
+  const brief = [
+    at(557.5, [
+      ['Item', 94, 117],
+      ['Details', 313, 350],
+    ]),
+    at(516, [
+      ['Deadline', 73, 116],
+      ['48 hours from receiving this brief', 143, 302],
+    ]),
+    at(474.4, [
+      ['TypeScript throughout: a Next.js and Tailwind CSS frontend, an Express', 143, 493],
+    ]),
+    at(467.1, [['Stack', 73, 100]]),
+    at(459.9, [['backend. Everything else is your choice', 140, 333]]),
+    at(418.3, [
+      ['AI tools', 73, 109],
+      ['Expected. Use Claude Code, Cursor or anything else', 143, 401],
+    ]),
+    at(365.9, [['The problem', 72, 174]], 17),
+  ];
+
+  it('merges the lines of a row whose label is centred beside a wrapped cell', () => {
+    expect(groupRows(brief).map((g) => [g.start, g.end, g.cells.map((c) => c.text)])).toEqual([
+      [0, 1, ['Item', 'Details']],
+      [1, 2, ['Deadline', '48 hours from receiving this brief']],
+      [
+        2,
+        5,
+        [
+          'Stack',
+          'TypeScript throughout: a Next.js and Tailwind CSS frontend, an Express backend. Everything else is your choice',
+        ],
+      ],
+      [5, 6, ['AI tools', 'Expected. Use Claude Code, Cursor or anything else']],
+      [6, 7, ['The problem']],
+    ]);
+  });
+
+  it('finds the table with its header and four rows, and stops before the heading', () => {
+    const [region, ...rest] = findTableRegions(brief);
+    expect(rest).toEqual([]);
+    expect(region?.start).toBe(0);
+    expect(region?.end).toBe(6);
+    expect(region?.rows.map((r) => r[0])).toEqual(['Item', 'Deadline', 'Stack', 'AI tools']);
+  });
+
+  it('a cell whose first line is above its label, and a wrapping label, stay in their row', () => {
+    const lines = [
+      at(640, [
+        ['Service', 84, 121],
+        ['Commitment', 251, 320],
+      ]),
+      at(599.3, [['Order cut-', 70, 121]]),
+      at(591, [['Orders placed before 14:00 ship the same', 151, 415]]),
+      at(582.8, [['off', 70, 84]]),
+      at(538.5, [['Mainland deliveries arrive within two', 151, 408]]),
+      at(522.8, [
+        ['Delivery', 70, 109],
+        ['dispatch; island deliveries', 151, 399],
+      ]),
+      at(506.3, [['weather permitting', 151, 244]]),
+    ];
+    const rows = findTableRegions(lines)[0]?.rows;
+    expect(rows).toEqual([
+      ['Service', 'Commitment'],
+      // A hyphen at a line end is read as hyphenation, as in prose: "cut-off" becomes "cutoff".
+      ['Order cutoff', 'Orders placed before 14:00 ship the same'],
+      [
+        'Delivery',
+        'Mainland deliveries arrive within two dispatch; island deliveries weather permitting',
+      ],
+    ]);
+  });
+
+  it('prose lines never merge: they all start at the margin', () => {
+    const prose = [0, 1, 2, 3].map((i) =>
+      at(700 - i * 14, [[`Prose line ${i} of a paragraph`, 72, 500]]),
+    );
+    expect(groupRows(prose).map((g) => g.end - g.start)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('rows of a tight table that each fill the first column are not merged', () => {
+    const tight = [
+      at(700, [
+        ['Item', 72, 100],
+        ['Price', 300, 330],
+      ]),
+      at(688, [
+        ['Pump', 72, 100],
+        ['10', 300, 310],
+      ]),
+      at(676, [
+        ['Valve', 72, 100],
+        ['20', 300, 310],
+      ]),
+    ];
+    expect(groupRows(tight).map((g) => g.end - g.start)).toEqual([1, 1, 1]);
+    expect(findTables(tight)).toEqual([[0, 3]]);
+  });
+
+  it('an indented line after prose does not create a table', () => {
+    const lines = [
+      at(700, [
+        ['Key terms', 72, 130],
+        ['apply to every order', 300, 420],
+      ]),
+      at(686, [['continued text indented under the second column', 300, 520]]),
+      at(672, [['Next paragraph starts at the margin again', 72, 500]]),
+      at(658, [['and continues here', 72, 200]]),
+    ];
+    expect(findTables(lines)).toEqual([]);
+  });
+
+  it('a short first-column line far below a table is not pulled into the last row', () => {
+    const lines = [
+      ...brief.slice(0, 6),
+      at(380, [['Notes', 72, 100]]), // 38 pt below the last row
+    ];
+    expect(findTableRegions(lines)[0]?.end).toBe(6);
   });
 });

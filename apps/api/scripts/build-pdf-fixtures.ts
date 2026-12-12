@@ -2,7 +2,10 @@
 // test/fixtures/pdf/src, by printing them with headless Chrome or Edge. The PDFs are committed, so
 // the test suite never needs a browser; run this only after changing a source:
 //
-//   pnpm --filter @app/api fixtures:pdf            (CHROME_PATH=... to pick a browser)
+//   pnpm --filter @app/api fixtures:pdf [name ...]   (CHROME_PATH=... to pick a browser)
+//
+// With names (e.g. `wrapped-table`), only those PDFs are rebuilt: every rebuild changes a PDF's
+// bytes (timestamps), so untouched fixtures should not be rebuilt.
 //
 // Chrome's PDFs are realistic: subset-embedded TrueType fonts with ToUnicode maps, tagged
 // structure, repeated table headers, images as XObjects. The "scanned" pages are a PNG screenshot
@@ -26,6 +29,12 @@ const CANDIDATES = [
   '/usr/bin/chromium',
 ];
 
+const ALL = ['text-heavy', 'table-heavy', 'mixed', 'scanned', 'wrapped-table'];
+const selected = process.argv.slice(2);
+for (const name of selected) if (!ALL.includes(name)) throw new Error(`unknown fixture: ${name}`);
+const targets = selected.length ? selected : ALL;
+const needsScan = targets.some((n) => n === 'mixed' || n === 'scanned');
+
 const browser = CANDIDATES.find((p): p is string => !!p && existsSync(p));
 if (!browser) throw new Error('No Chrome/Edge found; set CHROME_PATH');
 
@@ -44,14 +53,15 @@ function run(args: string[]): void {
 
 try {
   // 1. The "scan": a screenshot of rendered text (no text layer survives into the PNG).
-  run([
-    `--screenshot=${join(SRC, 'scan-page.png')}`,
-    '--window-size=850,1100',
-    '--hide-scrollbars',
-    pathToFileURL(join(SRC, 'scan-page.html')).href,
-  ]);
+  if (needsScan)
+    run([
+      `--screenshot=${join(SRC, 'scan-page.png')}`,
+      '--window-size=850,1100',
+      '--hide-scrollbars',
+      pathToFileURL(join(SRC, 'scan-page.html')).href,
+    ]);
   // 2. The PDFs. No browser header/footer: it would embed the local file path.
-  for (const name of ['text-heavy', 'table-heavy', 'mixed', 'scanned']) {
+  for (const name of targets) {
     run([
       `--print-to-pdf=${join(FIXTURES, `${name}.pdf`)}`,
       '--no-pdf-header-footer',
