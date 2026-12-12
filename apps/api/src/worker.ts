@@ -5,6 +5,7 @@ import { assertRuntimeRoleSafe } from './db/roleCheck.js';
 import { createLogger } from './logger.js';
 import { createBoss, ensureQueues } from './modules/jobs/boss.js';
 import { registerWorkers } from './modules/jobs/worker.js';
+import { createEmbeddingProvider } from './providers/embedding/index.js';
 import { LocalDiskStorage } from './storage/LocalDiskStorage.js';
 
 async function main(): Promise<void> {
@@ -28,6 +29,13 @@ async function main(): Promise<void> {
     storage,
     logger,
     orphanGraceMs: env.ORPHAN_GRACE_MINUTES * 60 * 1000,
+    embedder: createEmbeddingProvider(env),
+    ingestLimits: {
+      maxPages: env.MAX_PAGES,
+      maxFileBytes: env.MAX_FILE_BYTES,
+      extractTimeoutMs: env.EXTRACT_TIMEOUT_SECONDS * 1000,
+      extractMaxHeapMb: env.EXTRACT_MAX_HEAP_MB,
+    },
   });
   logger.info('worker started');
 

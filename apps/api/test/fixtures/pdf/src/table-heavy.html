@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Halvorsen Marine Supply Price List and Stock Report</title>
+<link rel="stylesheet" href="common.css">
+<style>@page { @top-left { content: "Halvorsen Marine Supply · Price List Q3 2025"; } }</style>
+</head>
+<body>
+
+<h1>Price List and Stock Report</h1>
+<p>Prices are list prices in euros excluding VAT, valid from 1 July 2025 until 30 September 2025. Stock levels are as counted on 30 June 2025.</p>
+
+<h2>Pumps and Plumbing</h2>
+<table id="pumps">
+  <thead><tr><th>SKU</th><th>Description</th><th>Category</th><th class="num">Unit price</th><th class="num">In stock</th></tr></thead>
+  <tbody>
+    <tr><td>PMP-7010</td><td>Series 7 bilge pump 12V</td><td>Pumps</td><td class="num">189.00</td><td class="num">42</td></tr>
+    <tr><td>PMP-7024</td><td>Series 7 bilge pump 24V</td><td>Pumps</td><td class="num">214.50</td><td class="num">17</td></tr>
+    <tr><td>PMP-3300</td><td>Freshwater pressure pump</td><td>Pumps</td><td class="num">276.00</td><td class="num">9</td></tr>
+  </tbody>
+</table>
+
+<h2>Electrical</h2>
+<table id="electrical">
+  <thead><tr><th>SKU</th><th>Description</th><th>Category</th><th class="num">Unit price</th><th class="num">In stock</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<h2>Regional Sales Summary</h2>
+<p>The table below summarises net sales by region for the first half of 2025, in thousands of euros.</p>
+<table id="regions">
+  <thead><tr><th>Region</th><th class="num">Q1 2025</th><th class="num">Q2 2025</th><th class="num">Change</th></tr></thead>
+  <tbody>
+    <tr><td>North Coast</td><td class="num">1,240</td><td class="num">1,415</td><td class="num">+14.1%</td></tr>
+    <tr><td>Fjord District</td><td class="num">860</td><td class="num">1,032</td><td class="num">+20.0%</td></tr>
+    <tr><td>Southern Islands</td><td class="num">1,975</td><td class="num">1,890</td><td class="num">-4.3%</td></tr>
+    <tr><td>Inland Waterways</td><td class="num">412</td><td class="num">455</td><td class="num">+10.4%</td></tr>
+    <tr><td>Export</td><td class="num">2,310</td><td class="num">2,602</td><td class="num">+12.6%</td></tr>
+  </tbody>
+</table>
+<p>The Southern Islands region was the only region with lower sales in the second quarter, mainly because of the closure of the Port Vell branch for refurbishment in May.</p>
+
+<script>
+  // Deterministic rows so the PDF is reproducible.
+  const kinds = ['Fuse holder', 'Battery switch', 'LED deck light', 'Bus bar', 'Shore power inlet',
+    'Cable gland', 'Circuit breaker', 'USB charger', 'Navigation light', 'Solar controller'];
+  const body = document.querySelector('#electrical tbody');
+  let seed = 7;
+  const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 90; i++) {
+    const tr = document.createElement('tr');
+    const kind = kinds[i % kinds.length];
+    const price = (8 + Math.floor(rand() * 40000) / 100).toFixed(2);
+    const stock = Math.floor(rand() * 300);
+    const sku = 'ELC-' + String(4000 + i * 7);
+    const size = ['10A', '20A', '40A', '60A', '100A'][i % 5];
+    for (const [text, cls] of [[sku], [kind + ' ' + size], ['Electrical'], [price, 'num'], [String(stock), 'num']]) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (cls) td.className = cls;
+      tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+@page {
+  size: Letter;
+  margin: 0.9in 0.85in 0.9in 0.85in;
+  @top-left {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 8pt;
+    color: #444;
+  }
+  @bottom-center {
+    content: 'Page ' counter(page) ' of ' counter(pages);
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 8pt;
+    color: #444;
+  }
+}
+body {
+  font-family: 'Segoe UI', Arial, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.45;
+  color: #111;
+  margin: 0;
+}
+h1 {
+  font-size: 22pt;
+  margin: 0 0 10pt;
+}
+h2 {
+  font-size: 15pt;
+  margin: 16pt 0 6pt;
+}
+h3 {
+  font-size: 12.5pt;
+  margin: 12pt 0 4pt;
+}
+p {
+  margin: 0 0 8pt;
+  text-align: justify;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 9.5pt;
+  margin: 6pt 0 12pt;
+}
+th,
+td {
+  border: 0.5pt solid #888;
+  padding: 3pt 8pt;
+  text-align: left;
+}
+td.num,
+th.num {
+  text-align: right;
+}
+thead {
+  display: table-header-group;
+}
+tr {
+  break-inside: avoid;
+}
+.break {
+  break-after: page;
+}
+.scan {
+  width: 100%;
+  display: block;
+}

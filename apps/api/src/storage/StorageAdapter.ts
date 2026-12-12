@@ -37,8 +37,20 @@ export interface StorageAdapter {
   /** Deletes the object at `key`. Idempotent: a missing file counts as success. */
   delete(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;
+  /**
+   * Reads the object at `key`. Fails with the filesystem error (ENOENT when missing), or with
+   * `ObjectTooLargeError` when it is larger than `maxBytes` (it is never read in that case).
+   */
+  read(key: string, maxBytes: number): Promise<Buffer>;
   /** Staging files last modified before `beforeMs`. */
   listStaging(beforeMs: number): AsyncIterable<StagedEntry>;
   /** Objects with a well-formed key last modified before `beforeMs`. */
   listObjects(beforeMs: number): AsyncIterable<StoredObject>;
+}
+
+export class ObjectTooLargeError extends Error {
+  override readonly name = 'ObjectTooLargeError';
+  constructor() {
+    super('stored object is larger than allowed');
+  }
 }

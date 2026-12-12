@@ -142,7 +142,26 @@ export const httpEnvSchema = z
   })
   .superRefine(checkUploadTiming);
 
-/** Settings for the worker process (M2: delete-file and orphan sweep). */
+/**
+ * Ingestion settings (M3, PLAN.md §4, §9–10). The embedding model is recorded on every chunk;
+ * retrieval filters on it, so changing it makes existing documents unsearchable until reprocessed.
+ */
+const ingestionFields = {
+  EMBEDDING_PROVIDER: z.enum(['voyage']).default('voyage'),
+  VOYAGE_API_KEY: z.string().min(1),
+  EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
+  /** Fixed by the chunks.embedding column type, vector(1024). */
+  EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
+  EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(128),
+  MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
+  MAX_PAGES: positiveInt.default(500),
+  /** Wall-clock limit for parsing one PDF in its worker thread. */
+  EXTRACT_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(600).default(180),
+  /** Heap limit of the PDF worker thread. */
+  EXTRACT_MAX_HEAP_MB: z.coerce.number().int().min(128).max(8192).default(1024),
+};
+
+/** Settings for the worker process (M2: delete-file and orphan sweep; M3: ingestion). */
 export const workerEnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -150,6 +169,7 @@ export const workerEnvSchema = z
     LOG_LEVEL: logLevel,
     STORAGE_DIR: storageDir,
     ...uploadTimingFields,
+    ...ingestionFields,
   })
   .superRefine(checkUploadTiming);
 

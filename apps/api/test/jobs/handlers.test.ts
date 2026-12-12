@@ -20,6 +20,7 @@ import {
   startBoss,
   tempStorage,
 } from '../helpers/documents.js';
+import { FakeEmbedder } from '../helpers/ingestion.js';
 
 const pool = runtimePool(4);
 const logger = createLogger('silent');
@@ -151,7 +152,20 @@ describe('through pg-boss (worker registration)', () => {
   let errors: unknown[];
   beforeAll(async () => {
     ({ boss, errors } = await startBoss('worker'));
-    await registerWorkers({ boss, pool, storage, logger, orphanGraceMs: HOUR });
+    await registerWorkers({
+      boss,
+      pool,
+      storage,
+      logger,
+      orphanGraceMs: HOUR,
+      embedder: new FakeEmbedder(),
+      ingestLimits: {
+        maxPages: 500,
+        maxFileBytes: 1 << 20,
+        extractTimeoutMs: 30_000,
+        extractMaxHeapMb: 256,
+      },
+    });
   });
   afterAll(() => boss.stop({ graceful: false }));
 

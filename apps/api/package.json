@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "dev:worker": "tsx watch src/worker.ts",
-    "start:worker": "tsx src/worker.ts"
+    "start:worker": "tsx src/worker.ts",
+    "fixtures:pdf": "tsx scripts/build-pdf-fixtures.ts"
   },
   "dependencies": {
     "@app/shared": "workspace:*",
@@ -23,6 +24,7 @@
     "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
     "multer": "^2.5.0",
+    "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
     "pg-boss": "^12.41.0",
     "pino": "^10.4.0",
@@ -35,6 +37,7 @@
     "@types/multer": "^2.3.0",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
+    "pdf-lib": "^1.17.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "vitest": "^5.1.2"

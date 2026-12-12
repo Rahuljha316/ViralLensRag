@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, link, lstat, mkdir, opendir, unlink } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, open, opendir, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { isStorageKey, keyId } from './keys.js';
-import type { StagedEntry, StagingFile, StorageAdapter, StoredObject } from './StorageAdapter.js';
+import {
+  ObjectTooLargeError,
+  type StagedEntry,
+  type StagingFile,
+  type StorageAdapter,
+  type StoredObject,
+} from './StorageAdapter.js';
 
 const STAGING_NAME = /^[0-9a-f-]{36}\.part$/;
 
@@ -106,6 +112,29 @@ export class LocalDiskStorage implements StorageAdapter {
     } catch (err) {
       if (isErrno(err, 'ENOENT')) return false;
       throw err;
+    }
+  }
+
+  async read(key: string, maxBytes: number): Promise<Buffer> {
+    const path = this.pathFor(key);
+    // O_NOFOLLOW where supported (not on Windows, where Node leaves it undefined): the object must
+    // be a regular file, never a link elsewhere.
+    const noFollow = (constants as Partial<typeof constants>).O_NOFOLLOW ?? 0;
+    const handle = await open(path, constants.O_RDONLY | noFollow);
+    try {
+      const st = await handle.stat();
+      if (!st.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'EISDIR' });
+      if (st.size > maxBytes) throw new ObjectTooLargeError();
+      const buf = Buffer.alloc(st.size);
+      let offset = 0;
+      while (offset < st.size) {
+        const { bytesRead } = await handle.read(buf, offset, st.size - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      return offset === st.size ? buf : buf.subarray(0, offset);
+    } finally {
+      await handle.close();
     }
   }
 

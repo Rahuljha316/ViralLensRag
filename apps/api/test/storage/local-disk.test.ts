@@ -10,6 +10,7 @@ import {
   newStorageKey,
 } from '../../src/storage/keys.js';
 import type { LocalDiskStorage } from '../../src/storage/LocalDiskStorage.js';
+import { ObjectTooLargeError } from '../../src/storage/StorageAdapter.js';
 import { listObjectKeys, listStaging, removeStorage, tempStorage } from '../helpers/documents.js';
 
 let storage: LocalDiskStorage;
@@ -200,5 +201,36 @@ describe('promotion never overwrites, with hard links and with the copy fallback
     const missing = fallback.newStagingFile().path;
     await expect(fallback.promote(missing, key)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await fallback.exists(key)).toBe(false);
+  });
+});
+
+describe('read (M3: the ingest job reads the original)', () => {
+  it('returns the object bytes', async () => {
+    const key = newStorageKey();
+    await storage.promote(await stage('%PDF-1.7 body'), key);
+    expect((await storage.read(key, 1024)).toString()).toBe('%PDF-1.7 body');
+  });
+
+  it('a missing object fails with ENOENT', async () => {
+    await expect(storage.read(newStorageKey(), 1024)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('refuses an object larger than the limit without reading it', async () => {
+    const key = newStorageKey();
+    await storage.promote(await stage('x'.repeat(100)), key);
+    await expect(storage.read(key, 99)).rejects.toBeInstanceOf(ObjectTooLargeError);
+    await expect(storage.read(key, 100)).resolves.toHaveLength(100);
+  });
+
+  it('refuses a directory at the object path', async () => {
+    const key = newStorageKey();
+    await mkdir(storage.pathFor(key), { recursive: true });
+    await expect(storage.read(key, 1024)).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
+  it('validates the key', async () => {
+    await expect(storage.read('objects/../../etc/passwd', 1024)).rejects.toBeInstanceOf(
+      InvalidStorageKeyError,
+    );
   });
 });

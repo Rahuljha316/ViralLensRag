@@ -110,7 +110,8 @@ describe('httpEnvSchema (API server, M1)', () => {
 });
 
 describe('upload, storage and worker settings (M2)', () => {
-  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag' };
+  // The worker also needs a Voyage key (M3); the HTTP schema ignores it.
+  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag', VOYAGE_API_KEY: 'v' };
 
   it('defaults to the PLAN.md §9 limits and a storage dir under the repository root', () => {
     const env = parseEnv(httpEnvSchema, base);
@@ -153,7 +154,8 @@ describe('upload, storage and worker settings (M2)', () => {
 });
 
 describe('upload deadline vs orphan grace period (review fix 3)', () => {
-  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag' };
+  // The worker also needs a Voyage key (M3); the HTTP schema ignores it.
+  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag', VOYAGE_API_KEY: 'v' };
 
   it('defaults: 60 s deadline, 60 min grace, in both processes', () => {
     for (const schema of [httpEnvSchema, workerEnvSchema]) {
@@ -200,5 +202,41 @@ describe('upload deadline vs orphan grace period (review fix 3)', () => {
   it('the API config carries the deadline in milliseconds', () => {
     const env = parseEnv(httpEnvSchema, { ...base, UPLOAD_TRANSACTION_TIMEOUT_SECONDS: '30' });
     expect(appConfigFromEnv(env).uploads.transactionTimeoutMs).toBe(30_000);
+  });
+});
+
+describe('worker ingestion settings (M3)', () => {
+  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag', VOYAGE_API_KEY: 'v' };
+
+  it('defaults: voyage-4 at 1024 dimensions, 500 pages, extraction limits', () => {
+    const env = parseEnv(workerEnvSchema, base);
+    expect(env).toMatchObject({
+      EMBEDDING_PROVIDER: 'voyage',
+      EMBEDDING_MODEL: 'voyage-4',
+      EMBEDDING_DIMENSIONS: 1024,
+      EMBEDDING_BATCH_SIZE: 128,
+      MAX_PAGES: 500,
+      MAX_FILE_BYTES: 50 * 1024 * 1024,
+      EXTRACT_TIMEOUT_SECONDS: 180,
+      EXTRACT_MAX_HEAP_MB: 1024,
+    });
+  });
+
+  it('the worker refuses to start without a Voyage key, without printing values', () => {
+    expect(() =>
+      parseEnv(workerEnvSchema, { DATABASE_URL_RUNTIME: base.DATABASE_URL_RUNTIME }),
+    ).toThrow(/VOYAGE_API_KEY: is required/);
+  });
+
+  it('rejects dimensions other than the column type and an unknown provider', () => {
+    expect(() => parseEnv(workerEnvSchema, { ...base, EMBEDDING_DIMENSIONS: '512' })).toThrow(
+      /EMBEDDING_DIMENSIONS/,
+    );
+    expect(() => parseEnv(workerEnvSchema, { ...base, EMBEDDING_PROVIDER: 'openai' })).toThrow(
+      /EMBEDDING_PROVIDER/,
+    );
+    expect(() => parseEnv(workerEnvSchema, { ...base, EMBEDDING_BATCH_SIZE: '1001' })).toThrow(
+      /EMBEDDING_BATCH_SIZE/,
+    );
   });
 });
