@@ -48,6 +48,45 @@ export const appEnvSchema = z.object({
   MAX_STORAGE_BYTES_PER_USER: positiveInt.default(500 * 1024 * 1024),
 });
 
+const origin = z.url({ protocol: /^https?$/ }).transform((value, ctx) => {
+  const parsed = new URL(value);
+  if (parsed.origin !== value.replace(/\/$/, '')) {
+    ctx.addIssue({ code: 'custom', message: 'must be an origin (scheme://host[:port]) only' });
+    return z.NEVER;
+  }
+  return parsed.origin;
+});
+
+/**
+ * HTTP and session settings for the API process (M1). Provider keys are not part of this schema:
+ * they become required when the modules that use them are wired into the server (M3/M4).
+ */
+export const httpEnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL_RUNTIME: postgresUrl,
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  API_HOST: z.string().min(1).default('127.0.0.1'),
+  /** Comma-separated origins allowed to make state-changing requests (the web app's origin). */
+  APP_ORIGINS: z
+    .string()
+    .default('http://localhost:3000')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(origin).min(1)),
+  /** Express `trust proxy`. The web app's /api rewrite reaches the API from loopback. */
+  TRUST_PROXY: z.string().min(1).default('loopback'),
+  /** Sliding session lifetime. The database caps a session TTL at 30 days. */
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+  LOGIN_RATE_LIMIT_PER_15_MIN: positiveInt.default(10),
+  SIGNUP_RATE_LIMIT_PER_HOUR: positiveInt.default(5),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+});
+
+export type HttpEnv = z.infer<typeof httpEnvSchema>;
 export type DbEnv = z.infer<typeof dbEnvSchema>;
 export type TestDbEnv = z.infer<typeof testDbEnvSchema>;
 export type AppEnv = z.infer<typeof appEnvSchema>;

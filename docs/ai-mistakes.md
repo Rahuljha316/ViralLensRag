@@ -17,3 +17,16 @@ The README will feature one of these, as the brief requires.
 Also verified that the suite _catches_ weakened security: a temporary migration that dropped FORCE RLS on
 `chunks`, replaced its isolation policy with `USING (true)` and granted CREATE on `public` made 7 tests fail
 (catalog, isolation and roleCheck). The migration was then removed.
+
+## M1: authentication API, sessions, middleware
+
+| #   | What the AI got wrong                                                                                                                                                             | How it was caught                                                                  | Fix                                                                                  |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 1   | Augmented `express-serve-static-core` to add `req.auth`. With pnpm's strict layout that package is not resolvable from `apps/api`, so the augmentation silently targeted nothing. | `tsc`: `Invalid module name in augmentation` and `Property 'auth' does not exist`. | `declare global { namespace Express { interface Request { auth?: … } } }`.           |
+| 2   | Imported `Algorithm.Argon2id` from `@node-rs/argon2`. It is an ambient `const enum`, which `verbatimModuleSyntax` forbids.                                                        | `tsc`: `Cannot access ambient const enums when 'verbatimModuleSyntax' is enabled`. | Rely on the library default (argon2id); a test asserts the `$argon2id$` hash prefix. |
+| 3   | The first full run passed all 111 tests at once, which by itself proves nothing about whether the new tests can fail.                                                             | Not a bug found by a tool: treated a first-time green run as a reason to check.    | Mutation checks (below).                                                             |
+
+Mutation checks: each of these temporary breaks was caught by the M1 tests and then reverted:
+taking the user id from an `X-User-Id` header (2 isolation tests failed), disabling the Origin check (3),
+skipping the dummy-hash verification for unknown emails (1), not revoking the session on logout (2),
+not revoking the old session on login (1), `httpOnly: false` (2), and an unlimited rate limit (2).

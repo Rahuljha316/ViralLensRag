@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { EnvError, appEnvSchema, dbEnvSchema, parseEnv } from '../../src/config/env.js';
+import {
+  EnvError,
+  appEnvSchema,
+  dbEnvSchema,
+  httpEnvSchema,
+  parseEnv,
+} from '../../src/config/env.js';
+import { appConfigFromEnv } from '../../src/config/appConfig.js';
 
 describe('parseEnv', () => {
   it('parses valid database URLs', () => {
@@ -58,5 +65,43 @@ describe('parseEnv', () => {
         EMBEDDING_DIMENSIONS: '512',
       }),
     ).toThrow(/EMBEDDING_DIMENSIONS/);
+  });
+});
+
+describe('httpEnvSchema (API server, M1)', () => {
+  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag' };
+
+  it('needs no provider keys and applies defaults', () => {
+    const env = parseEnv(httpEnvSchema, base);
+    expect(env).toMatchObject({
+      API_PORT: 4000,
+      API_HOST: '127.0.0.1',
+      APP_ORIGINS: ['http://localhost:3000'],
+      TRUST_PROXY: 'loopback',
+      SESSION_TTL_HOURS: 168,
+    });
+    expect(appConfigFromEnv(env).secureCookies).toBe(false);
+  });
+
+  it('normalises origins and turns on secure cookies in production', () => {
+    const env = parseEnv(httpEnvSchema, {
+      ...base,
+      NODE_ENV: 'production',
+      APP_ORIGINS: 'https://app.example.com/, http://localhost:3000',
+      TRUST_PROXY: '1',
+    });
+    expect(env.APP_ORIGINS).toEqual(['https://app.example.com', 'http://localhost:3000']);
+    const config = appConfigFromEnv(env);
+    expect(config.secureCookies).toBe(true);
+    expect(config.trustProxy).toBe(1);
+  });
+
+  it('rejects origins with a path and session TTLs beyond the database cap', () => {
+    expect(() =>
+      parseEnv(httpEnvSchema, { ...base, APP_ORIGINS: 'https://app.example.com/login' }),
+    ).toThrow(/APP_ORIGINS/);
+    expect(() => parseEnv(httpEnvSchema, { ...base, SESSION_TTL_HOURS: '721' })).toThrow(
+      /SESSION_TTL_HOURS/,
+    );
   });
 });
