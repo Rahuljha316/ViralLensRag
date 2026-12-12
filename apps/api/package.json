@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "dev:worker": "tsx watch src/worker.ts",
     "start:worker": "tsx src/worker.ts",
-    "fixtures:pdf": "tsx scripts/build-pdf-fixtures.ts"
+    "fixtures:pdf": "tsx scripts/build-pdf-fixtures.ts",
+    "smoke:voyage": "tsx scripts/voyage-smoke.ts"
   },
   "dependencies": {
     "@app/shared": "workspace:*",
