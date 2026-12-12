@@ -23,6 +23,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       maxDocumentsPerUser: 50,
       maxStorageBytesPerUser: 10 * 1024 * 1024,
       uploadRateLimitPerHour: 1_000,
+      transactionTimeoutMs: 60_000,
     },
     ...overrides,
   };

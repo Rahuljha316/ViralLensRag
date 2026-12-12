@@ -13,6 +13,7 @@ export const API_ERROR_CODES = [
   'invalid_file',
   'document_limit_reached',
   'storage_quota_exceeded',
+  'upload_timeout',
   'rate_limited',
   'internal_error',
 ] as const;

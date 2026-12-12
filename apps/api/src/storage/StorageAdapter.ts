@@ -30,10 +30,10 @@ export interface StorageAdapter {
   /** Removes a staging file. Missing files are ignored. Only paths inside the staging area. */
   removeStaged(path: string): Promise<void>;
   /**
-   * Atomically moves a staged file to `key` (same filesystem). Fails if `key` already exists:
-   * keys are immutable and must never be overwritten.
+   * Moves a staged file to `key`. Never replaces an existing object (fails with EEXIST): keys are
+   * immutable. Returns the object's mtime, by which the orphan sweeper ages it.
    */
-  promote(stagingPath: string, key: string): Promise<void>;
+  promote(stagingPath: string, key: string): Promise<{ mtimeMs: number }>;
   /** Deletes the object at `key`. Idempotent: a missing file counts as success. */
   delete(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;

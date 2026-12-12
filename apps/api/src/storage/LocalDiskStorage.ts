@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, opendir, rename, unlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, link, lstat, mkdir, opendir, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { isStorageKey, keyId } from './keys.js';
 import type { StagedEntry, StagingFile, StorageAdapter, StoredObject } from './StorageAdapter.js';
@@ -24,8 +25,12 @@ export class LocalDiskStorage implements StorageAdapter {
   readonly stagingDir: string;
   readonly objectsDir: string;
 
-  constructor(root: string) {
+  /** False forces the copy fallback; for filesystems without hard links, and for tests. */
+  private readonly hardLinks: boolean;
+
+  constructor(root: string, options: { hardLinks?: boolean } = {}) {
     this.root = resolve(root);
+    this.hardLinks = options.hardLinks ?? true;
     this.stagingDir = join(this.root, 'staging');
     this.objectsDir = join(this.root, 'objects');
   }
@@ -64,24 +69,25 @@ export class LocalDiskStorage implements StorageAdapter {
     }
   }
 
-  async promote(stagingPath: string, key: string): Promise<void> {
+  async promote(stagingPath: string, key: string): Promise<{ mtimeMs: number }> {
     const from = this.assertStagingPath(stagingPath);
     const to = this.pathFor(key);
     await mkdir(dirname(to), { recursive: true });
-    try {
-      // A hard link is atomic and, unlike rename, never replaces an existing file, so an object
-      // can never be overwritten (keys are immutable). The staging name is then removed.
-      await link(from, to);
-    } catch (err) {
-      if (!isErrno(err, 'EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS')) throw err;
-      // Filesystems without hard links: rename after an existence check. The check is not atomic
-      // with the rename, but the key is a fresh random UUID.
-      if (await this.exists(key))
-        throw Object.assign(new Error('object exists'), { code: 'EEXIST' });
-      await rename(from, to);
-      return;
+    let linked = false;
+    if (this.hardLinks) {
+      try {
+        // A hard link is atomic and, unlike rename, never replaces an existing file (EEXIST), so
+        // an object can never be overwritten (keys are immutable).
+        await link(from, to);
+        linked = true;
+      } catch (err) {
+        if (!isErrno(err, 'EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS')) throw err;
+      }
     }
+    if (!linked) await copyExclusive(from, to);
     await this.removeStaged(from);
+    // The object's mtime is what the orphan sweeper ages it by; the upload deadline uses it too.
+    return { mtimeMs: (await lstat(to)).mtimeMs };
   }
 
   async delete(key: string): Promise<void> {
@@ -130,6 +136,24 @@ export class LocalDiskStorage implements StorageAdapter {
   /** For tests and diagnostics: does `path` lie inside the storage root? */
   contains(path: string): boolean {
     return resolve(path).startsWith(this.root + sep);
+  }
+}
+
+/**
+ * Fallback for filesystems without hard links. The destination is created exclusively
+ * (COPYFILE_EXCL: O_EXCL on POSIX, CopyFile with bFailIfExists on Windows), so an existing object
+ * is never replaced: the copy fails with EEXIST instead. Unlike a rename, the copy is not atomic:
+ * the object path exists, partially written, while it runs. That is harmless here, because
+ * nothing reads an object before the upload transaction that references it commits, and a
+ * partial copy left by a crash is unreferenced and removed by the orphan sweeper. A copy that
+ * fails for any other reason is removed at once (it is ours: the exclusive create succeeded).
+ */
+async function copyExclusive(from: string, to: string): Promise<void> {
+  try {
+    await copyFile(from, to, constants.COPYFILE_EXCL);
+  } catch (err) {
+    if (!isErrno(err, 'EEXIST')) await unlink(to).catch(() => undefined);
+    throw err;
   }
 }
 

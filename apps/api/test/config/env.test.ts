@@ -120,6 +120,7 @@ describe('upload, storage and worker settings (M2)', () => {
       maxDocumentsPerUser: 50,
       maxStorageBytesPerUser: 500 * 1024 * 1024,
       uploadRateLimitPerHour: 30,
+      transactionTimeoutMs: 60_000,
     });
   });
 
@@ -148,5 +149,56 @@ describe('upload, storage and worker settings (M2)', () => {
     expect(() => parseEnv(httpEnvSchema, { ...base, MAX_FILE_BYTES: '-1' })).toThrow(
       /MAX_FILE_BYTES/,
     );
+  });
+});
+
+describe('upload deadline vs orphan grace period (review fix 3)', () => {
+  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag' };
+
+  it('defaults: 60 s deadline, 60 min grace, in both processes', () => {
+    for (const schema of [httpEnvSchema, workerEnvSchema]) {
+      const env = parseEnv(schema, base);
+      expect(env.UPLOAD_TRANSACTION_TIMEOUT_SECONDS).toBe(60);
+      expect(env.ORPHAN_GRACE_MINUTES).toBe(60);
+    }
+  });
+
+  it.each([httpEnvSchema, workerEnvSchema])(
+    'both processes refuse a grace period under 10x the deadline',
+    (schema) => {
+      // 10 min grace = 600 s: allowed with a 60 s deadline, refused with 61 s.
+      expect(() =>
+        parseEnv(schema, {
+          ...base,
+          ORPHAN_GRACE_MINUTES: '10',
+          UPLOAD_TRANSACTION_TIMEOUT_SECONDS: '60',
+        }),
+      ).not.toThrow();
+      expect(() =>
+        parseEnv(schema, {
+          ...base,
+          ORPHAN_GRACE_MINUTES: '10',
+          UPLOAD_TRANSACTION_TIMEOUT_SECONDS: '61',
+        }),
+      ).toThrow(/ORPHAN_GRACE_MINUTES: must be at least 10x/);
+    },
+  );
+
+  it('bounds the deadline itself', () => {
+    expect(() =>
+      parseEnv(httpEnvSchema, { ...base, UPLOAD_TRANSACTION_TIMEOUT_SECONDS: '4' }),
+    ).toThrow(/UPLOAD_TRANSACTION_TIMEOUT_SECONDS/);
+    expect(() =>
+      parseEnv(httpEnvSchema, {
+        ...base,
+        UPLOAD_TRANSACTION_TIMEOUT_SECONDS: '601',
+        ORPHAN_GRACE_MINUTES: '1000',
+      }),
+    ).toThrow(/UPLOAD_TRANSACTION_TIMEOUT_SECONDS/);
+  });
+
+  it('the API config carries the deadline in milliseconds', () => {
+    const env = parseEnv(httpEnvSchema, { ...base, UPLOAD_TRANSACTION_TIMEOUT_SECONDS: '30' });
+    expect(appConfigFromEnv(env).uploads.transactionTimeoutMs).toBe(30_000);
   });
 });

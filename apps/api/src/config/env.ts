@@ -64,6 +64,37 @@ export const appEnvSchema = z.object({
   MAX_STORAGE_BYTES_PER_USER: positiveInt.default(500 * 1024 * 1024),
 });
 
+/**
+ * Upload transaction deadline and orphan grace period (PLAN.md §8). An upload promotes its file
+ * before its transaction commits, so the sweeper must never age a file past the grace period
+ * while that transaction can still commit. The API enforces the deadline (measured from the
+ * promoted file's mtime) before COMMIT; both processes read both values and require the grace
+ * period to be at least ten times the deadline, so neither can be configured alone into a race.
+ */
+export const MIN_GRACE_TO_DEADLINE_RATIO = 10;
+
+const uploadTimingFields = {
+  UPLOAD_TRANSACTION_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(600).default(60),
+  /** Files younger than this are never swept. */
+  ORPHAN_GRACE_MINUTES: positiveInt.default(60),
+};
+
+function checkUploadTiming(
+  env: { UPLOAD_TRANSACTION_TIMEOUT_SECONDS: number; ORPHAN_GRACE_MINUTES: number },
+  ctx: z.RefinementCtx,
+): void {
+  if (
+    env.ORPHAN_GRACE_MINUTES * 60 <
+    MIN_GRACE_TO_DEADLINE_RATIO * env.UPLOAD_TRANSACTION_TIMEOUT_SECONDS
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ORPHAN_GRACE_MINUTES'],
+      message: `must be at least ${MIN_GRACE_TO_DEADLINE_RATIO}x UPLOAD_TRANSACTION_TIMEOUT_SECONDS`,
+    });
+  }
+}
+
 const origin = z.url({ protocol: /^https?$/ }).transform((value, ctx) => {
   const parsed = new URL(value);
   if (parsed.origin !== value.replace(/\/$/, '')) {
@@ -77,46 +108,50 @@ const origin = z.url({ protocol: /^https?$/ }).transform((value, ctx) => {
  * HTTP and session settings for the API process (M1). Provider keys are not part of this schema:
  * they become required when the modules that use them are wired into the server (M3/M4).
  */
-export const httpEnvSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL_RUNTIME: postgresUrl,
-  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  API_HOST: z.string().min(1).default('127.0.0.1'),
-  /** Comma-separated origins allowed to make state-changing requests (the web app's origin). */
-  APP_ORIGINS: z
-    .string()
-    .default('http://localhost:3000')
-    .transform((value) =>
-      value
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    )
-    .pipe(z.array(origin).min(1)),
-  /** Express `trust proxy`. The web app's /api rewrite reaches the API from loopback. */
-  TRUST_PROXY: z.string().min(1).default('loopback'),
-  /** Sliding session lifetime. The database caps a session TTL at 30 days. */
-  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
-  LOGIN_RATE_LIMIT_PER_15_MIN: positiveInt.default(10),
-  SIGNUP_RATE_LIMIT_PER_HOUR: positiveInt.default(5),
-  LOG_LEVEL: logLevel,
-  // --- uploads and quotas (M2, PLAN.md §9) ---
-  STORAGE_DIR: storageDir,
-  MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
-  MAX_DOCUMENTS_PER_USER: positiveInt.default(50),
-  MAX_STORAGE_BYTES_PER_USER: positiveInt.default(500 * 1024 * 1024),
-  UPLOAD_RATE_LIMIT_PER_HOUR: positiveInt.default(30),
-});
+export const httpEnvSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    DATABASE_URL_RUNTIME: postgresUrl,
+    API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    API_HOST: z.string().min(1).default('127.0.0.1'),
+    /** Comma-separated origins allowed to make state-changing requests (the web app's origin). */
+    APP_ORIGINS: z
+      .string()
+      .default('http://localhost:3000')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(origin).min(1)),
+    /** Express `trust proxy`. The web app's /api rewrite reaches the API from loopback. */
+    TRUST_PROXY: z.string().min(1).default('loopback'),
+    /** Sliding session lifetime. The database caps a session TTL at 30 days. */
+    SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+    LOGIN_RATE_LIMIT_PER_15_MIN: positiveInt.default(10),
+    SIGNUP_RATE_LIMIT_PER_HOUR: positiveInt.default(5),
+    LOG_LEVEL: logLevel,
+    // --- uploads and quotas (M2, PLAN.md §9) ---
+    STORAGE_DIR: storageDir,
+    MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
+    MAX_DOCUMENTS_PER_USER: positiveInt.default(50),
+    MAX_STORAGE_BYTES_PER_USER: positiveInt.default(500 * 1024 * 1024),
+    UPLOAD_RATE_LIMIT_PER_HOUR: positiveInt.default(30),
+    ...uploadTimingFields,
+  })
+  .superRefine(checkUploadTiming);
 
 /** Settings for the worker process (M2: delete-file and orphan sweep). */
-export const workerEnvSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL_RUNTIME: postgresUrl,
-  LOG_LEVEL: logLevel,
-  STORAGE_DIR: storageDir,
-  /** Files younger than this are never swept (longer than any upload transaction). */
-  ORPHAN_GRACE_MINUTES: positiveInt.default(60),
-});
+export const workerEnvSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    DATABASE_URL_RUNTIME: postgresUrl,
+    LOG_LEVEL: logLevel,
+    STORAGE_DIR: storageDir,
+    ...uploadTimingFields,
+  })
+  .superRefine(checkUploadTiming);
 
 export type HttpEnv = z.infer<typeof httpEnvSchema>;
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;

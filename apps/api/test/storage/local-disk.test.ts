@@ -151,3 +151,54 @@ describe('LocalDiskStorage', () => {
     expect(listed).toEqual([oldKey]);
   });
 });
+
+describe('promotion never overwrites, with hard links and with the copy fallback', () => {
+  let fallback: LocalDiskStorage;
+  beforeAll(async () => {
+    const { LocalDiskStorage: Ctor } = await import('../../src/storage/LocalDiskStorage.js');
+    fallback = new Ctor(storage.root, { hardLinks: false });
+  });
+
+  async function stageIn(s: LocalDiskStorage, content: string): Promise<string> {
+    const f = s.newStagingFile();
+    await writeFile(f.path, content);
+    return f.path;
+  }
+
+  it.each([
+    ['hard link', () => storage],
+    ['copy fallback', () => fallback],
+  ])('%s: promotes, removes the staging file and returns the object mtime', async (_n, get) => {
+    const s = get();
+    const path = await stageIn(s, 'content');
+    const key = newStorageKey();
+    const { mtimeMs } = await s.promote(path, key);
+    expect(await readFile(s.pathFor(key), 'utf8')).toBe('content');
+    expect(mtimeMs).toBe((await stat(s.pathFor(key))).mtimeMs);
+    expect(await listStaging(s)).not.toContain(path.split(/[\\/]/).pop());
+  });
+
+  it.each([
+    ['hard link', () => storage],
+    ['copy fallback', () => fallback],
+  ])(
+    '%s: an existing object is never replaced (EEXIST, original intact, staging kept for cleanup)',
+    async (_n, get) => {
+      const s = get();
+      const key = newStorageKey();
+      await s.promote(await stageIn(s, 'original'), key);
+      const second = await stageIn(s, 'replacement');
+      await expect(s.promote(second, key)).rejects.toMatchObject({ code: 'EEXIST' });
+      expect(await readFile(s.pathFor(key), 'utf8')).toBe('original');
+      await s.removeStaged(second);
+    },
+  );
+
+  it('copy fallback: a failed copy leaves no partial object behind', async () => {
+    const key = newStorageKey();
+    // The staging file does not exist, so the copy fails before or while creating the target.
+    const missing = fallback.newStagingFile().path;
+    await expect(fallback.promote(missing, key)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fallback.exists(key)).toBe(false);
+  });
+});

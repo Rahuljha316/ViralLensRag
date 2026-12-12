@@ -71,6 +71,15 @@ export function titleFromFilename(filename: string): string {
     .join('');
 }
 
+const uploadTimeout = (): HttpError =>
+  new HttpError(503, 'upload_timeout', 'Saving the upload took too long. Please try again.');
+
+/** statement_timeout / lock_timeout inside the upload transaction surface as upload_timeout. */
+function toTimeoutIfCancelled(err: unknown): unknown {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === '57014' || code === '55P03' ? uploadTimeout() : err;
+}
+
 /** Maps multer/busboy failures to client errors with fixed messages. */
 function uploadError(err: unknown): HttpError {
   if (err instanceof MulterError) {
@@ -98,8 +107,60 @@ export function documentsRouter({
   const router = Router();
   const limits = config.uploads;
   const engine = new StagingEngine(storage);
-  const receive = multer({
+  /** Hard cap on the whole request body, with or without Content-Length. */
+  const maxBodyBytes = limits.maxFileBytes + MULTIPART_OVERHEAD_BYTES;
+  const responses = new WeakMap<Request, Response>();
+  const oversized = new WeakSet<Request>();
+
+  /**
+   * Stops reading a request whose body passes `maxBodyBytes`: answers 413 with
+   * `Connection: close`, then destroys the socket so nothing more is read. (Multer would
+   * otherwise drain the rest of the body before reporting an error, and a chunked body has no
+   * declared end.) Multer sees the closed request and aborts; the route cleans up staging.
+   */
+  function rejectOversized(req: Request): void {
+    if (oversized.has(req)) return;
+    oversized.add(req);
+    // Destroy the request, not just its socket: once the 413 has finished, Node's HTTP server
+    // detaches the request (resOnFinish -> _dump), so a socket close would no longer reach it as
+    // 'close'/'aborted', and multer, which waits for those, would never call back. Destroying the
+    // request emits 'close' on it and destroys the socket too.
+    const kill = (): void => {
+      req.destroy();
+    };
+    const res = responses.get(req);
+    if (!res || res.headersSent) {
+      kill();
+      return;
+    }
+    res.once('finish', kill);
+    // If the response cannot be flushed (client not reading), do not wait for it.
+    setTimeout(kill, 1000).unref();
+    res.set('Connection', 'close');
+    const e = tooLarge();
+    sendError(res, e.status, e.code, e.message);
+  }
+
+  // `streamHandler` is part of multer 2.x (lib/make-middleware.js) but not of @types/multer.
+  const multerOptions: multer.Options & {
+    streamHandler: (req: Request, busboy: NodeJS.WritableStream) => void;
+  } = {
     storage: engine,
+    // Meter the body as it is fed to busboy. The listener and the pipe are attached together, so
+    // every byte is counted; after the limit the request is paused and unpiped at once.
+    streamHandler: (req: Request, busboy: NodeJS.WritableStream) => {
+      let received = 0;
+      const meter = (chunk: Buffer): void => {
+        received += chunk.length;
+        if (received <= maxBodyBytes) return;
+        req.off('data', meter);
+        req.unpipe(busboy);
+        req.pause();
+        rejectOversized(req);
+      };
+      req.on('data', meter);
+      req.pipe(busboy);
+    },
     // Decode non-ASCII filenames as UTF-8 (browsers send them that way).
     defParamCharset: 'utf8',
     limits: {
@@ -111,7 +172,8 @@ export function documentsRouter({
       parts: 3,
       headerPairs: 20,
     },
-  }).single('file');
+  };
+  const receive = multer(multerOptions).single('file');
 
   const auth = requireAuth(pool, config);
 
@@ -146,6 +208,7 @@ export function documentsRouter({
   };
 
   function runMulter(req: Request, res: Response): Promise<void> {
+    responses.set(req, res);
     return new Promise((resolve, reject) => {
       receive(req, res, (err?: unknown) => {
         if (err) reject(uploadError(err));
@@ -156,12 +219,24 @@ export function documentsRouter({
 
   /**
    * Upload (PLAN.md §8): stage → validate → promote → one withUser transaction (quota, version,
-   * cancellations, jobs) → commit. If anything fails after promotion, the promoted file is
-   * deleted; staging files are always removed.
+   * cancellations, jobs) → commit. Staging files are always removed.
+   *
+   * Cleanup of the promoted file depends on how far the transaction got:
+   * - failed before COMMIT was sent: definitely rolled back, so the file is deleted at once;
+   * - failed once COMMIT had been sent: the outcome is unknown (a lost connection can hide a
+   *   successful commit), so the file is left alone. If it is unreferenced, the orphan sweeper
+   *   removes it after its grace period; if the commit went through, the version owns it.
+   *
+   * The transaction must commit within `transactionTimeoutMs` of the promoted file's mtime, which
+   * is the time the orphan sweeper ages the file by. The grace period is at least ten times
+   * longer (env.ts), so a file is never swept while a transaction that references it can still
+   * commit.
    */
   async function upload(req: Request, res: Response, existingDocumentId?: string): Promise<void> {
     const ctx = getAuth(req);
     let promotedKey: string | undefined;
+    // An object, so the flag set inside the transaction callback is visible to control-flow analysis.
+    const progress = { commitAttempted: false };
     try {
       if (existingDocumentId !== undefined) {
         // Early 404 so a body is not stored for a document the user does not have. The
@@ -192,10 +267,19 @@ export function documentsRouter({
       const title = fields.data.title ?? titleFromFilename(filename);
       const storageKey = newStorageKey();
 
-      await storage.promote(file.path, storageKey);
+      const { mtimeMs } = await storage.promote(file.path, storageKey);
       promotedKey = storageKey;
+      const deadline = mtimeMs + limits.transactionTimeoutMs;
 
       const result = await ctx.withUser(async (tx) => {
+        // No statement (lock waits included) may run past the deadline.
+        const remaining = Math.floor(deadline - Date.now());
+        if (remaining <= 0) throw uploadTimeout();
+        await tx.client.query(
+          `SELECT pg_catalog.set_config('statement_timeout', $1, true),
+                  pg_catalog.set_config('lock_timeout', $1, true)`,
+          [`${remaining}ms`],
+        );
         await lockUserUploads(tx);
 
         let documentId: string;
@@ -241,6 +325,12 @@ export function documentsRouter({
         const document = await getDocument(tx, documentId);
         const version = await getVersion(tx, versionId);
         if (!document || !version) throw new Error('uploaded version not visible');
+
+        // Last check before COMMIT: past the deadline the sweeper may already consider the file
+        // an orphan, so roll back instead of committing a reference to it.
+        if (Date.now() >= deadline) throw uploadTimeout();
+        // Nothing may follow this line inside the callback: withUser sends COMMIT next.
+        progress.commitAttempted = true;
         return { document, version };
       });
       // Committed: the file now belongs to the version.
@@ -249,14 +339,23 @@ export function documentsRouter({
       const body: UploadResponse = result;
       res.status(201).json(body);
     } catch (err) {
-      if (promotedKey !== undefined) {
-        const key = promotedKey;
-        await storage.delete(key).catch((deleteErr: unknown) => {
+      if (promotedKey !== undefined && !progress.commitAttempted) {
+        // Failed before COMMIT: definitely rolled back.
+        await storage.delete(promotedKey).catch((deleteErr: unknown) => {
           // The orphan sweeper removes it later.
           logger.error({ err: deleteErr }, 'failed to delete promoted file after rollback');
         });
+      } else if (promotedKey !== undefined) {
+        logger.error(
+          { err },
+          'upload commit outcome unknown; promoted file kept (the orphan sweeper removes it if unreferenced)',
+        );
       }
-      throw err;
+      if (oversized.has(req) && res.headersSent) {
+        // 413 already sent and the connection closed; nothing more to report.
+        return;
+      }
+      throw toTimeoutIfCancelled(err);
     } finally {
       const failed = await engine.cleanup(req);
       if (failed > 0) logger.warn({ failed }, 'staging files could not be removed');
@@ -290,7 +389,9 @@ export function documentsRouter({
 
   // Errors raised before the body was read leave it unread: close instead of draining.
   router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-    if (err instanceof HttpError && err.status !== 500) res.set('Connection', 'close');
+    if (err instanceof HttpError && err.status !== 500 && !res.headersSent) {
+      res.set('Connection', 'close');
+    }
     next(err);
   });
 

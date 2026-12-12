@@ -412,6 +412,7 @@ describe('quotas (PLAN.md §9)', () => {
         maxDocumentsPerUser: 2,
         maxStorageBytesPerUser: 10 * MAX_FILE,
         uploadRateLimitPerHour: 1000,
+        transactionTimeoutMs: 60_000,
       },
     });
     const user = await signup(small);
@@ -434,6 +435,7 @@ describe('quotas (PLAN.md §9)', () => {
         maxDocumentsPerUser: 50,
         maxStorageBytesPerUser: 3000,
         uploadRateLimitPerHour: 1000,
+        transactionTimeoutMs: 60_000,
       },
     });
     const user = await signup(quotaApp);
@@ -490,6 +492,7 @@ describe('quotas (PLAN.md §9)', () => {
         maxDocumentsPerUser: 50,
         maxStorageBytesPerUser: 5000,
         uploadRateLimitPerHour: 1000,
+        transactionTimeoutMs: 60_000,
       },
     });
     const user = await signup(quotaApp);
@@ -673,6 +676,7 @@ describe('upload rate limit', () => {
         maxDocumentsPerUser: 50,
         maxStorageBytesPerUser: 10 * MAX_FILE,
         uploadRateLimitPerHour: 2,
+        transactionTimeoutMs: 60_000,
       },
     });
     const a = await signup(limited);
