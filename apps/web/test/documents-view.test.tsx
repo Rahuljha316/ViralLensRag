@@ -98,15 +98,15 @@ describe('deleting a document', () => {
 
 describe('uploading a document', () => {
   it('clicking Upload with no file chosen says so and sends nothing', async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(200, list([]))));
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(() =>
+      Promise.resolve(jsonResponse(200, list([]))),
+    );
     vi.stubGlobal('fetch', fetchMock);
     renderDocuments();
     await screen.findByText('No documents yet. Upload a PDF to start asking questions.');
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Choose a PDF file first.');
-    expect(
-      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST'),
-    ).toBe(false);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 });
 
