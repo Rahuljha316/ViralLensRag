@@ -3,6 +3,7 @@ import { loadDotenv, parseEnv, workerEnvSchema } from './config/env.js';
 import { createPool } from './db/pool.js';
 import { assertRuntimeRoleSafe } from './db/roleCheck.js';
 import { createLogger } from './logger.js';
+import { safeError, startupErrorMessage } from './logging/safeError.js';
 import { createBoss, ensureQueues } from './modules/jobs/boss.js';
 import { registerWorkers } from './modules/jobs/worker.js';
 import { createEmbeddingProvider } from './providers/embedding/index.js';
@@ -51,6 +52,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
+  // Configuration and role-check errors are written for operators; anything else (driver or
+  // provider errors) is summarised without its message.
+  console.error(startupErrorMessage(err) ?? JSON.stringify(safeError(err)));
   process.exit(1);
 });

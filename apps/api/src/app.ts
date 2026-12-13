@@ -8,6 +8,7 @@ import type { AppConfig } from './config/appConfig.js';
 import { errorHandler, notFoundHandler } from './http/errorHandler.js';
 import { originCheck } from './http/originCheck.js';
 import { createLogger } from './logger.js';
+import { safeError } from './logging/safeError.js';
 import { CredentialVerifier, argon2Hasher, type PasswordHasher } from './modules/auth/passwords.js';
 import { authRouter } from './modules/auth/routes.js';
 import { chatRouter } from './modules/chat/routes.js';
@@ -67,6 +68,8 @@ export function createApp({
           path: req.url.split('?')[0],
         }),
         res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
+        // pino-http logs failed requests with `err`; same safe summary as the app logger.
+        err: safeError,
       },
     }),
   );

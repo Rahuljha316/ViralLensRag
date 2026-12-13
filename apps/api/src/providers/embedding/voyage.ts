@@ -62,6 +62,12 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** Marks errors raised by this adapter with the provider name, for log metadata. */
+function tagged(err: unknown): unknown {
+  if (err instanceof EmbeddingError) err.provider ??= 'voyage';
+  return err;
+}
+
 export class VoyageEmbeddingProvider implements EmbeddingProvider {
   readonly model: string;
   readonly dimensions: number;
@@ -113,12 +119,16 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
     texts: readonly string[],
     opts: { signal?: AbortSignal | undefined } = {},
   ): Promise<number[][]> {
-    const vectors: number[][] = [];
-    for (const batch of this.batches(texts)) {
-      vectors.push(...(await this.embedBatch(batch, 'document', opts.signal)));
+    try {
+      const vectors: number[][] = [];
+      for (const batch of this.batches(texts)) {
+        vectors.push(...(await this.embedBatch(batch, 'document', opts.signal)));
+      }
+      assertVectors(vectors, texts.length, this.dimensions);
+      return vectors;
+    } catch (err) {
+      throw tagged(err);
     }
-    assertVectors(vectors, texts.length, this.dimensions);
-    return vectors;
   }
 
   /** Embeds one search query (`input_type: query`), with the same retries as documents. */
@@ -126,9 +136,13 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
     text: string,
     opts: { signal?: AbortSignal | undefined } = {},
   ): Promise<number[]> {
-    const [vector] = await this.embedBatch([text], 'query', opts.signal);
-    if (!vector) throw new EmbeddingError('embedding response is missing an input', true);
-    return vector;
+    try {
+      const [vector] = await this.embedBatch([text], 'query', opts.signal);
+      if (!vector) throw new EmbeddingError('embedding response is missing an input', true);
+      return vector;
+    } catch (err) {
+      throw tagged(err);
+    }
   }
 
   private async embedBatch(
@@ -186,6 +200,9 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
       throw new EmbeddingError(
         timeout.aborted ? 'embedding request timed out' : 'embedding request failed',
         true,
+        undefined,
+        undefined,
+        { category: timeout.aborted ? 'timeout' : 'network' },
       );
     }
 

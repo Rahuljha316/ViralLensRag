@@ -47,8 +47,8 @@ export class ProviderUnavailableError extends Error {
   override readonly name = 'ProviderUnavailableError';
   constructor(
     readonly stage: 'rewrite' | 'embedding' | 'generation',
-    readonly causeName: string,
-    readonly status: number | undefined,
+    /** The provider's LlmError / EmbeddingError: fixed message and safe metadata only. */
+    readonly providerError: LlmError | EmbeddingError,
   ) {
     super(`${stage} provider unavailable`);
   }
@@ -72,7 +72,7 @@ function providerError(
   err: unknown,
 ): ProviderUnavailableError | null {
   if (err instanceof LlmError || err instanceof EmbeddingError) {
-    return new ProviderUnavailableError(stage, err.name, err.status);
+    return new ProviderUnavailableError(stage, err);
   }
   return null;
 }

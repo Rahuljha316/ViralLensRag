@@ -1,3 +1,9 @@
+import {
+  providerErrorCategory,
+  type ProviderErrorCategory,
+  type ProviderErrorMeta,
+} from '../errors.js';
+
 /**
  * LLM provider (PLAN.md §4, §12). The interface is in domain terms so the chat flow can be
  * tested with a fake. Native citations are Anthropic-specific: another provider would need its
@@ -78,12 +84,21 @@ export interface LlmProvider {
  */
 export class LlmError extends Error {
   override readonly name = 'LlmError';
+  /** `anthropic`; undefined for errors raised outside an adapter (test fakes). */
+  readonly provider: string | undefined;
+  readonly category: ProviderErrorCategory;
+  /** The provider's request id, for support; never request or response content. */
+  readonly requestId: string | undefined;
   constructor(
     message: string,
     /** Worth retrying later (network, timeout, 429, 5xx/overloaded). */
     readonly transient: boolean,
     readonly status?: number,
+    meta: ProviderErrorMeta = {},
   ) {
     super(message);
+    this.provider = meta.provider;
+    this.category = meta.category ?? providerErrorCategory(status);
+    this.requestId = meta.requestId;
   }
 }

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { PgBoss, fromDrizzle, type ConstructorOptions, type Db } from 'pg-boss';
 import type { Logger } from 'pino';
 import type { UserTx } from '../../db/withUser.js';
+import { safeError } from '../../logging/safeError.js';
 import { PGBOSS_SCHEMA } from '../../db/migrate.js';
 import { QUEUE, QUEUE_DEFINITIONS, type DeleteFilePayload, type IngestPayload } from './queues.js';
 
@@ -37,7 +38,7 @@ export function bossOptions(connectionString: string, role: BossRole): Construct
 
 export function createBoss(connectionString: string, role: BossRole, logger?: Logger): PgBoss {
   const boss = new PgBoss(bossOptions(connectionString, role));
-  boss.on('error', (err: unknown) => logger?.error({ err }, 'pg-boss error'));
+  boss.on('error', (err: unknown) => logger?.error({ err: safeError(err) }, 'pg-boss error'));
   return boss;
 }
 

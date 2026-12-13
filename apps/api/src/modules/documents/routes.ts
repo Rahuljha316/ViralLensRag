@@ -13,6 +13,7 @@ import type { Logger } from 'pino';
 import { z } from 'zod';
 import type { AppConfig } from '../../config/appConfig.js';
 import { HttpError, sendError } from '../../http/errors.js';
+import { safeError } from '../../logging/safeError.js';
 import { newStorageKey } from '../../storage/keys.js';
 import type { StorageAdapter } from '../../storage/StorageAdapter.js';
 import { getAuth, requireAuth } from '../auth/middleware.js';
@@ -343,11 +344,14 @@ export function documentsRouter({
         // Failed before COMMIT: definitely rolled back.
         await storage.delete(promotedKey).catch((deleteErr: unknown) => {
           // The orphan sweeper removes it later.
-          logger.error({ err: deleteErr }, 'failed to delete promoted file after rollback');
+          logger.error(
+            { err: safeError(deleteErr) },
+            'failed to delete promoted file after rollback',
+          );
         });
       } else if (promotedKey !== undefined) {
         logger.error(
-          { err },
+          { err: safeError(err) },
           'upload commit outcome unknown; promoted file kept (the orphan sweeper removes it if unreferenced)',
         );
       }

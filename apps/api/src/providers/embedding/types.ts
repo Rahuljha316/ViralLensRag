@@ -1,3 +1,9 @@
+import {
+  providerErrorCategory,
+  type ProviderErrorCategory,
+  type ProviderErrorMeta,
+} from '../errors.js';
+
 /**
  * Embedding provider (PLAN.md §4). Selected by environment variables; each chunk records the
  * provider's `model`, and retrieval filters on the configured model.
@@ -28,9 +34,18 @@ export class EmbeddingError extends Error {
     readonly status?: number,
     /** From a Retry-After header. */
     readonly retryAfterMs?: number,
+    meta: ProviderErrorMeta = {},
   ) {
     super(message);
+    this.provider = meta.provider;
+    this.category =
+      meta.category ??
+      (status !== undefined && status >= 400 ? providerErrorCategory(status) : 'bad_response');
   }
+
+  /** `voyage`; set by the adapter at its boundary. Undefined for errors from test fakes. */
+  provider: string | undefined;
+  readonly category: ProviderErrorCategory;
 }
 
 /** Throws unless `vectors` has one finite vector of `dimensions` per input. */

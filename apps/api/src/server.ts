@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { createPool } from './db/pool.js';
 import { assertRuntimeRoleSafe } from './db/roleCheck.js';
 import { createLogger } from './logger.js';
+import { safeError, startupErrorMessage } from './logging/safeError.js';
 import { purgeExpiredSessions } from './modules/auth/repository.js';
 import { JobSender, createBoss, ensureQueues } from './modules/jobs/boss.js';
 import { createEmbeddingProvider } from './providers/embedding/index.js';
@@ -50,7 +51,7 @@ async function main(): Promise<void> {
         if (n > 0) logger.info({ purged: n }, 'purged expired sessions');
       })
       .catch((err: unknown) => {
-        logger.error({ err }, 'session purge failed');
+        logger.error({ err: safeError(err) }, 'session purge failed');
       });
   }, PURGE_INTERVAL_MS);
   purge.unref();
@@ -74,6 +75,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
+  // Configuration and role-check errors are written for operators; anything else (driver or
+  // provider errors) is summarised without its message.
+  console.error(startupErrorMessage(err) ?? JSON.stringify(safeError(err)));
   process.exit(1);
 });

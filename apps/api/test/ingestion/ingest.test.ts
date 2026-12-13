@@ -684,6 +684,35 @@ describe('logging', () => {
       expect(out).not.toContain(secret);
     }
   });
+
+  it('a transient failure whose message quotes document text logs metadata only', async () => {
+    const lines: string[] = [];
+    const sink = new Writable({
+      write(chunk: Buffer, _enc, cb) {
+        lines.push(chunk.toString());
+        cb();
+      },
+    });
+    // A plain pino logger: the ingest path must be safe without the app logger's serializers.
+    const logger = pino({ level: 'trace' }, sink);
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    embedder.beforeReturn = () => {
+      embedder.beforeReturn = null;
+      const err = new Error('SENTINEL-INGEST-MESSAGE restocking fee', {
+        cause: new Error('SENTINEL-INGEST-CAUSE'),
+      });
+      return Promise.reject(err);
+    };
+    await expect(run(s, deps({ logger }))).rejects.toThrow();
+    const out = lines.join('');
+    expect(out).toContain('transient failure');
+    expect(out).toContain(s.versionId);
+    expect(out).toContain('"category":"internal"');
+    for (const secret of ['SENTINEL-INGEST', 'restocking fee']) {
+      expect(out).not.toContain(secret);
+    }
+  });
 });
 
 describe('through pg-boss', () => {

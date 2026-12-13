@@ -98,11 +98,16 @@ export async function roleCheck(db: Pool | PoolClient): Promise<RoleCheckResult>
   return { ok: problems.length === 0, role: r.role, problems };
 }
 
+/** The runtime role failed the startup check. The message names roles and catalog objects only. */
+export class UnsafeRuntimeRoleError extends Error {
+  override readonly name = 'UnsafeRuntimeRoleError';
+}
+
 /** Startup guard for the API and worker: throws if the runtime role is not safe. */
 export async function assertRuntimeRoleSafe(db: Pool | PoolClient): Promise<void> {
   const result = await roleCheck(db);
   if (!result.ok) {
-    throw new Error(
+    throw new UnsafeRuntimeRoleError(
       `Refusing to start: database role "${result.role}" is not safe for runtime use:\n` +
         result.problems.map((p) => `  - ${p}`).join('\n'),
     );

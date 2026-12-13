@@ -11,6 +11,7 @@ import type { Logger } from 'pino';
 import { z } from 'zod';
 import type { AppConfig } from '../../config/appConfig.js';
 import { HttpError, sendError } from '../../http/errors.js';
+import { safeError } from '../../logging/safeError.js';
 import type { EmbeddingProvider } from '../../providers/embedding/types.js';
 import type { LlmProvider } from '../../providers/llm/types.js';
 import { getAuth, requireAuth } from '../auth/middleware.js';
@@ -92,9 +93,10 @@ export function chatRouter({ pool, config, embedder, llm, logger }: ChatRouterDe
     } catch (err) {
       if (err instanceof ConversationNotFoundError) throw notFound();
       if (err instanceof ProviderUnavailableError) {
-        // Ids, stage and status only: never the question or provider response text.
+        // Stage plus safe provider metadata (provider, status, category, request id): never the
+        // question, passages or provider response text.
         logger.warn(
-          { stage: err.stage, provider: err.causeName, status: err.status },
+          { stage: err.stage, err: safeError(err.providerError) },
           'provider unavailable; nothing saved',
         );
         res.set('Retry-After', '30');

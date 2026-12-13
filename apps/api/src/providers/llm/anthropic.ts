@@ -96,19 +96,28 @@ export function toSegments(content: readonly BetaContentBlock[]): AnswerSegment[
 /** Maps SDK errors to LlmError with fixed messages (SDK messages can include response bodies). */
 export function toLlmError(err: unknown): LlmError {
   if (err instanceof LlmError) return err;
+  const provider = 'anthropic';
   if (err instanceof Anthropic.APIConnectionTimeoutError) {
-    return new LlmError('model request timed out', true);
+    return new LlmError('model request timed out', true, undefined, {
+      provider,
+      category: 'timeout',
+    });
   }
   if (err instanceof Anthropic.APIConnectionError) {
-    return new LlmError('model request failed', true);
+    return new LlmError('model request failed', true, undefined, { provider, category: 'network' });
   }
   if (err instanceof Anthropic.APIError) {
     const raw: unknown = (err as { status?: unknown }).status;
     const status = typeof raw === 'number' ? raw : undefined;
     const transient = status === undefined || status === 408 || status === 429 || status >= 500;
-    return new LlmError(`model provider returned HTTP ${status ?? 'error'}`, transient, status);
+    // The request id is an opaque identifier; the SDK's message and `error` body are dropped.
+    const requestId: unknown = (err as { requestID?: unknown }).requestID;
+    return new LlmError(`model provider returned HTTP ${status ?? 'error'}`, transient, status, {
+      provider,
+      ...(typeof requestId === 'string' ? { requestId } : {}),
+    });
   }
-  return new LlmError('model request failed', true);
+  return new LlmError('model request failed', true, undefined, { provider });
 }
 
 export class AnthropicLlmProvider implements LlmProvider {

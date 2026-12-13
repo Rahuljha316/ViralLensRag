@@ -2,6 +2,7 @@ import type { IngestErrorCode } from '@app/shared';
 import type { Pool } from 'pg';
 import type { Logger } from 'pino';
 import { withUser } from '../../db/withUser.js';
+import { safeError } from '../../logging/safeError.js';
 import { EmbeddingError, type EmbeddingProvider } from '../../providers/embedding/types.js';
 import { ObjectTooLargeError, type StorageAdapter } from '../../storage/StorageAdapter.js';
 import type { JobSender } from '../jobs/boss.js';
@@ -159,7 +160,7 @@ export async function handleIngest(
   } catch (err) {
     const code = terminalCode(err);
     if (!code) {
-      log.warn({ err: describe(err) }, 'ingest: transient failure, will retry');
+      log.warn({ err: safeError(err) }, 'ingest: transient failure, will retry');
       throw err;
     }
     const failed = await withUser(deps.pool, userId, (tx) =>
@@ -180,12 +181,6 @@ function terminalCode(err: unknown): IngestErrorCode | null {
   if (isIngestError(err)) return err.code;
   if (err instanceof EmbeddingError && !err.transient) return 'embedding_rejected';
   return null;
-}
-
-/** Error summary for logs: name, code and message only (never `detail` or causes). */
-function describe(err: unknown): Record<string, unknown> {
-  if (!(err instanceof Error)) return { message: String(err) };
-  return { name: err.name, code: errnoCode(err), message: err.message };
 }
 
 /**
