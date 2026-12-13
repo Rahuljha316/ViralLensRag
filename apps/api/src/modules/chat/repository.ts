@@ -254,7 +254,7 @@ async function quotesRemovedSource(
           WHERE user_id = $1 AND version_id = ANY ($2::uuid[])`,
         [tx.userId, versionIds],
       );
-      if (matcher.matches(matcher.shinglesIn(rows.map((r) => r.content))).size > 0) return reason;
+      if (matcher.matches(matcher.keysIn(rows.map((r) => r.content))).size > 0) return reason;
     }
     return null;
   };
@@ -262,6 +262,38 @@ async function quotesRemovedSource(
     question: await check('q', texts.question),
     missing: texts.missing.length > 0 && (await check('m', texts.missing.join('\n'))) !== null,
   };
+}
+
+/** The user's document ids (ids only), recorded when an ask starts for `saveExchange`. */
+export async function listDocumentIds(tx: UserTx): Promise<string[]> {
+  const { rows } = await tx.client.query<{ id: string }>(
+    'SELECT id FROM public.documents WHERE user_id = $1',
+    [tx.userId],
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
+ * In-flight deletion safeguard (M6 follow-up). A deletion that commits while a question is being
+ * answered scans only the questions already saved, and the save-time quote check can only compare
+ * the question with the passages that were retrieved. When a document present at the start of the
+ * ask has been deleted and none of its passages was retrieved (it was deleted before retrieval, or
+ * the question matched none of it), whether the question quoted it can no longer be checked, so
+ * it is treated as if it did. Requires the shared sources lock: no deletion commits meanwhile.
+ */
+async function deletedOutsideSources(
+  tx: UserTx,
+  documentsAtStart: readonly string[],
+  sources: readonly SourceText[],
+): Promise<boolean> {
+  if (documentsAtStart.length === 0) return false;
+  const { rows } = await tx.client.query<{ id: string }>(
+    'SELECT id FROM public.documents WHERE user_id = $1 AND id = ANY ($2::uuid[])',
+    [tx.userId, [...new Set(documentsAtStart)]],
+  );
+  const present = new Set(rows.map((r) => r.id));
+  const retrieved = new Set(sources.map((s) => s.documentId));
+  return documentsAtStart.some((id) => !present.has(id) && !retrieved.has(id));
 }
 
 export interface SavedExchange {
@@ -285,6 +317,10 @@ export function titleFromQuestion(question: string): string {
  * Then the conversation row is locked, so concurrent questions in one conversation are saved one
  * exchange at a time and each exchange stays contiguous. Returns null when the conversation no
  * longer exists.
+ *
+ * The question is stored as a redaction notice when it quotes text removed while it was being
+ * answered (`quotesRemovedSource`), or when a document deleted meanwhile cannot be checked
+ * because none of its text was retrieved (`deletedOutsideSources`).
  */
 export async function saveExchange(
   tx: UserTx,
@@ -293,6 +329,8 @@ export async function saveExchange(
   draft: AnswerDraft,
   /** The passages the answer was generated from, for the save-time quote check. */
   sources: readonly SourceText[] = [],
+  /** The user's document ids when the ask started (`listDocumentIds`). */
+  documentsAtStart: readonly string[] = [],
 ): Promise<SavedExchange | null> {
   const { client, userId } = tx;
   // Lock order: sources lock, conversation row, document rows.
@@ -316,13 +354,15 @@ export async function saveExchange(
     sources,
     current,
   );
-  const storedQuestion = quoted.question ? questionRedactionNotice(quoted.question) : question;
+  const unseenDeletion = await deletedOutsideSources(tx, documentsAtStart, sources);
+  const questionReason = quoted.question ?? (unseenDeletion ? 'source_deleted' : null);
+  const storedQuestion = questionReason ? questionRedactionNotice(questionReason) : question;
 
   let convId: string;
   if (conversationId === null) {
     const created = await client.query<{ id: string }>(
       `INSERT INTO public.conversations (user_id, title) VALUES ($1, $2) RETURNING id`,
-      [userId, quoted.question ? REDACTED_CONVERSATION_TITLE : titleFromQuestion(question)],
+      [userId, questionReason ? REDACTED_CONVERSATION_TITLE : titleFromQuestion(question)],
     );
     convId = (created.rows[0] as { id: string }).id;
   } else {
@@ -339,7 +379,11 @@ export async function saveExchange(
         citations: [] as MappedCitation[],
         retrievalMeta: null,
       }
-    : { ...draft, missing: quoted.missing ? [] : draft.missing, redactionReason: null };
+    : {
+        ...draft,
+        missing: quoted.missing || unseenDeletion ? [] : draft.missing,
+        redactionReason: null,
+      };
 
   // clock_timestamp(), not now(): both rows are in one transaction, and the question must sort
   // before its answer.
@@ -347,7 +391,7 @@ export async function saveExchange(
     `INSERT INTO public.messages
        (conversation_id, user_id, role, content, redaction_reason, created_at)
      VALUES ($1, $2, 'user', $3, $4, clock_timestamp()) RETURNING id, created_at`,
-    [convId, userId, storedQuestion, quoted.question],
+    [convId, userId, storedQuestion, questionReason],
   );
   const a = await client.query<{ id: string; created_at: Date }>(
     `INSERT INTO public.messages
@@ -417,7 +461,7 @@ export async function saveExchange(
       role: 'user',
       content: storedQuestion,
       outcome: null,
-      redactionReason: quoted.question,
+      redactionReason: questionReason,
       missingInfo: [],
       removedClaimsCount: 0,
       citations: [],

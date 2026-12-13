@@ -80,7 +80,8 @@ export async function redactMessagesCitingVersions(
  * A text "quotes" a source when they share a run of this many consecutive words (after
  * normalisation). Eight words is long enough that ordinary question phrasing ("what does the
  * policy say about ...") does not match by accident, and short enough to catch a pasted
- * sentence or table row. Shorter quotes are not detected (README: documented limitation).
+ * sentence or table row. A shorter quote is caught only through an identifier it contains
+ * (`identifiers`); other short quotes are not detected (README: documented limitation).
  */
 export const QUOTE_WORDS = 8;
 
@@ -102,19 +103,89 @@ export function shingles(text: string): string[] {
   return out;
 }
 
+/** One token: letters and digits joined by single separators (INV-2024-00817, 48,500.00, a@b.com). */
+const ID_TOKEN = /[\p{L}\p{N}]+(?:[-_./,@+][\p{L}\p{N}]+)*/gu;
+/** A phone number written with spaces or parentheses (other forms are single tokens). */
+const PHONE =
+  /(?<![\p{L}\p{N}+]|\d[.,])(?:\+\d{1,3}[ .-]?)?(?:\(\d{1,5}\)[ .-]?)?\d{2,5}(?:[ .-]\d{2,5}){1,4}(?![\p{L}\p{N}]|[.,]\d)/gu;
+/** Section references and small decimals: 4.2, 4.2.1, 3.14, 12.50. */
+const SECTION_REF = /^\d{1,2}(?:\.\d{1,2})+$/;
+const BARE_YEAR = /^(?:19|20)\d\d$/;
+/** A number with a unit or duration: 365-day, 100a, 24v, 15kg. */
+const UNIT_SUFFIX =
+  /^\d+-?(?:days?|weeks?|months?|years?|yrs?|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|percent|pct|kg|g|mg|t|km|m|cm|mm|in|ft|l|ml|v|a|ma|w|kw|kwh|hz|khz|mhz|ghz|kb|mb|gb|tb|x)$/;
+
+/** The key of a plain number (digits with `.` / `,` separators), or null when it is ordinary. */
+function numberKey(token: string): string | null {
+  if (SECTION_REF.test(token) || BARE_YEAR.test(token)) return null;
+  // The last separator is a decimal mark unless exactly three digits follow it (48,500; 1.240).
+  const m = /^(.*?)(?:[.,](\d{1,2}|\d{4,}))?$/.exec(token);
+  const integer = (m?.[1] ?? token).replace(/\D/g, '');
+  const fraction = (m?.[2] ?? '').replace(/0+$/, '');
+  // Under four digits (30, 189, 14.1) or round (1000, 1500, 25,000): ordinary numbers.
+  if (integer.length + fraction.length < 4) return null;
+  if (integer.replace(/0+$/, '').length + fraction.length < 3) return null;
+  return fraction ? `${integer}.${fraction}` : integer;
+}
+
+/** The key of a token mixing letters, digits and separators, or null when it is no identifier. */
+function codeKey(token: string): string | null {
+  if (token.includes('@')) return /^[^@]+@[^@]+\.[^@]+$/.test(token) ? token : null;
+  if (UNIT_SUFFIX.test(token)) return null;
+  if (token.split(/[-_./,+]/).every((p) => BARE_YEAR.test(p))) return null; // 2024-2025
+  const key = token.replace(/[^\p{L}\p{N}]/gu, '');
+  return key.replace(/\D/g, '').length >= 3 && key.length >= 5 ? key : null;
+}
+
+/** A long all-digit key is compared on its last ten digits: +44 161 496 0000 is 0161 496 0000. */
+function canonical(key: string): string {
+  return /^\d{11,}$/.test(key) ? key.slice(-10) : key;
+}
+
 /**
- * Finds which candidate texts quote a body of source text. Built from the (small) candidates,
- * then fed the (possibly large) source in pieces, so memory is bounded by the candidates.
+ * Identifiers in a text: reference and invoice numbers, e-mail addresses, phone numbers and
+ * amounts, normalised so that equivalent forms match (48,500 / 48500 / 48.500,00; 555-123-4567 /
+ * (555) 123 4567). Ordinary numbers are left out: numbers under four digits (30 days, 189), round
+ * numbers (1000, 1500, 25,000), bare years 1900–2099, section references (4.2, 4.2.1), numbers
+ * with a unit (24V, 365-day), and anything without a digit except e-mail addresses.
+ */
+export function identifiers(text: string): string[] {
+  const t = text.normalize('NFKC').toLowerCase();
+  const out = new Set<string>();
+  for (const [token] of t.matchAll(ID_TOKEN)) {
+    if (!/\d/.test(token) && !token.includes('@')) continue;
+    const key = /^[\d.,]+$/.test(token) ? numberKey(token) : codeKey(token);
+    if (key) out.add(canonical(key));
+  }
+  for (const [phone] of t.matchAll(PHONE)) {
+    const groups = phone.split(/[ .()+-]+/).filter(Boolean);
+    const plausible = phone.startsWith('+') || phone.includes('(') || groups.length >= 3;
+    if (!plausible || groups.every((g) => BARE_YEAR.test(g))) continue;
+    const key = phone.replace(/\D/g, '');
+    if (key.length >= 8) out.add(canonical(key));
+  }
+  return [...out];
+}
+
+/** Everything a text is matched on: its runs of QUOTE_WORDS words and its identifiers. */
+export function matchKeys(text: string): string[] {
+  return [...shingles(text), ...identifiers(text).map((k) => `id:${k}`)];
+}
+
+/**
+ * Finds which candidate texts quote a body of source text: they share a run of QUOTE_WORDS
+ * words, or an identifier, with it. Built from the (small) candidates, then fed the (possibly
+ * large) source in pieces, so memory is bounded by the candidates.
  */
 export class QuoteMatcher {
-  /** shingle -> candidate keys containing it */
+  /** match key -> candidate keys containing it */
   private readonly index = new Map<string, Set<string>>();
-  /** shingles of the candidates that were seen in the source */
+  /** match keys of the candidates that were seen in the source */
   private readonly seen = new Set<string>();
 
   constructor(candidates: Iterable<readonly [key: string, text: string]>) {
     for (const [key, text] of candidates) {
-      for (const s of shingles(text)) {
+      for (const s of matchKeys(text)) {
         let keys = this.index.get(s);
         if (!keys) this.index.set(s, (keys = new Set()));
         keys.add(key);
@@ -129,15 +200,15 @@ export class QuoteMatcher {
   /** Feeds one piece of source text (a chunk). Quotes spanning two pieces are not matched. */
   scan(text: string): void {
     if (this.empty) return;
-    for (const s of shingles(text)) if (this.index.has(s)) this.seen.add(s);
+    for (const s of matchKeys(text)) if (this.index.has(s)) this.seen.add(s);
   }
 
   /**
-   * Candidate keys that quote the scanned source. With `stillPresent`, a shingle that also
-   * occurs there does not count: for a replacement, only text the new version no longer
+   * Candidate keys that quote the scanned source. With `stillPresent`, a run or identifier that
+   * also occurs there does not count: for a replacement, only what the new version no longer
    * contains has been removed.
    */
-  matches(stillPresent?: { has(shingle: string): boolean }): Set<string> {
+  matches(stillPresent?: { has(key: string): boolean }): Set<string> {
     const out = new Set<string>();
     for (const s of this.seen) {
       if (stillPresent?.has(s)) continue;
@@ -146,11 +217,11 @@ export class QuoteMatcher {
     return out;
   }
 
-  /** The candidates' shingles found in `text` (to build `stillPresent` from new content). */
-  shinglesIn(texts: Iterable<string>): Set<string> {
+  /** The candidates' match keys found in `texts` (to build `stillPresent` from new content). */
+  keysIn(texts: Iterable<string>): Set<string> {
     const out = new Set<string>();
     if (this.empty) return out;
-    for (const text of texts) for (const s of shingles(text)) if (this.index.has(s)) out.add(s);
+    for (const text of texts) for (const s of matchKeys(text)) if (this.index.has(s)) out.add(s);
     return out;
   }
 }
@@ -227,7 +298,7 @@ export async function redactQuotes(
     afterId = last.id;
   }
 
-  const hits = matcher.matches(matcher.shinglesIn(stillPresent));
+  const hits = matcher.matches(matcher.keysIn(stillPresent));
   const ids = (prefix: string): string[] =>
     [...hits].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
   const questionIds = ids('q:');

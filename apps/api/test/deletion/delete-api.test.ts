@@ -31,6 +31,8 @@ const Q_HOLD = 'Which deliveries are placed on hold?';
 /** Pastes a whole sentence of the handbook (every term occurs in it, so full-text search finds it). */
 const Q_QUOTE = `${HANDBOOK_SENTENCE.slice(0, -1)}?`;
 const Q_PRICE = 'What is the unit price of the freshwater pressure pump?';
+/** Names a price-list identifier, and shares no run of eight words with it. */
+const Q_PRICE_ID = 'What is the unit price of PMP-3300, the freshwater pressure pump?';
 
 let pool: pg.Pool;
 let lc: Lifecycle;
@@ -447,6 +449,162 @@ describe('concurrency', () => {
     } finally {
       await own.stop();
     }
+  });
+});
+
+describe('identifiers (M6 follow-up)', () => {
+  it('a question naming an identifier of the deleted document is redacted; one naming another identifier is kept', async () => {
+    const user = await lc.signup();
+    await lc.ready(user, handbook);
+    const pl = await lc.ready(user, priceList);
+    lc.answerCiting('Freshwater pressure pump', 'It costs 276.00 euros.');
+    const named = await lc.askOk(user, Q_PRICE_ID);
+    lc.llm.onGenerate = () => Promise.resolve(reply('STATUS: NOT_FOUND\nMISSING:\n'));
+    const other = await lc.askOk(user, 'Was order ORD-55821 placed on hold?');
+
+    expect((await lc.del(user, pl.document.id)).body).toEqual({
+      redactedAnswers: 1,
+      redactedQuestions: 1,
+    });
+    const gone = await conversation(user, named.conversation.id);
+    expect(gone.title).toBe(REDACTED_CONVERSATION_TITLE);
+    expect(gone.messages.map((m) => m.content)).toEqual([QUESTION_NOTICE, DELETED_NOTICE]);
+    const kept = await conversation(user, other.conversation.id);
+    expect(kept.title).toBe('Was order ORD-55821 placed on hold?');
+    expect(kept.messages[0]?.content).toBe('Was order ORD-55821 placed on hold?');
+    // Not found (no document has that order), but not redacted: it never cited the price list.
+    expect(kept.messages[1]?.outcome).toBe('not_found');
+    expect(await findText(pool, user.id, 'PMP-3300')).toEqual([]);
+  });
+
+  it('deleted while an answer is generated: a question naming one of its identifiers is redacted at save', async () => {
+    const user = await lc.signup();
+    const pl = await lc.ready(user, priceList);
+    lc.llm.onGenerate = async (call) => {
+      const answer = reply('STATUS: ANSWERED\n', [
+        'It costs 276.00 euros.',
+        [citeText(call.passages, 'Freshwater pressure pump')],
+      ]);
+      expect((await lc.del(user, pl.document.id)).status).toBe(200);
+      return answer;
+    };
+    const body = await lc.askOk(user, Q_PRICE_ID);
+    expect(body.answer).toMatchObject({ outcome: 'redacted', redactionReason: 'source_deleted' });
+    expect(body.question).toMatchObject({
+      content: QUESTION_NOTICE,
+      redactionReason: 'source_deleted',
+    });
+    expect(body.conversation.title).toBe(REDACTED_CONVERSATION_TITLE);
+    expect(await findText(pool, user.id, 'PMP-3300')).toEqual([]);
+  });
+});
+
+describe('in-flight deletion safeguard (M6 follow-up)', () => {
+  const notFound = {
+    outcome: 'not_found' as const,
+    content: 'Not found.',
+    missing: ['the delivery terms of ORD-55821'],
+    removedClaims: 0,
+    citations: [],
+    retrievalMeta: null,
+  };
+
+  it('deleted before retrieval, so never retrieved: the question is redacted, the answer saved', async () => {
+    const user = await lc.signup();
+    const hb = await lc.ready(user, handbook);
+    await lc.ready(user, priceList);
+    lc.answerCiting('Freshwater pressure pump', 'It costs 276.00 euros.');
+    const first = await lc.askOk(user, Q_PRICE);
+
+    let deleted: number | undefined;
+    const rewrite = lc.llm.onRewrite;
+    // The rewrite runs before retrieval: the handbook is gone by the time passages are searched.
+    lc.llm.onRewrite = async () => {
+      deleted = (await lc.del(user, hb.document.id)).status;
+      return { text: Q_PRICE, stopReason: 'end_turn' };
+    };
+    let body;
+    try {
+      body = await lc.askOk(user, 'And how many are in stock?', first.conversation.id);
+    } finally {
+      lc.llm.onRewrite = rewrite;
+    }
+    expect(deleted).toBe(200);
+    // Whether the question quoted the handbook can no longer be checked: it is redacted.
+    expect(body.question).toMatchObject({
+      content: QUESTION_NOTICE,
+      redactionReason: 'source_deleted',
+    });
+    // The answer used only the price list, which still exists.
+    expect(body.answer).toMatchObject({ outcome: 'answered', redactionReason: null });
+    expect(body.answer.citations).toHaveLength(1);
+    // An existing conversation keeps its title (its first question was scanned by the deletion).
+    expect(body.conversation.title).toBe(Q_PRICE);
+  });
+
+  async function saveNotFound(user: TestUser, question: string, atStart: string[], sources = []) {
+    return withUser(pool, user.id, (tx) =>
+      saveExchange(tx, null, question, notFound, sources, atStart),
+    );
+  }
+
+  it('a document present at the start and deleted before the save, not retrieved: question, title and missing items redacted', async () => {
+    const user = await lc.signup();
+    const kept = await lc.ready(user, priceList);
+    const gone = await lc.upload(user, handbook);
+    expect((await lc.del(user, gone.document.id)).status).toBe(200);
+    const saved = await saveNotFound(user, 'Was ORD-55821 delivered?', [
+      kept.document.id,
+      gone.document.id,
+    ]);
+    expect(saved?.question).toMatchObject({
+      content: QUESTION_NOTICE,
+      redactionReason: 'source_deleted',
+    });
+    expect(saved?.conversation.title).toBe(REDACTED_CONVERSATION_TITLE);
+    expect(saved?.answer).toMatchObject({ outcome: 'not_found', missingInfo: [] });
+  });
+
+  it('no deletion, or a document created after the ask started: nothing changes', async () => {
+    const user = await lc.signup();
+    const kept = await lc.ready(user, priceList);
+    const later = await lc.upload(user, handbook);
+    expect((await lc.del(user, later.document.id)).status).toBe(200);
+    // `later` was not among the documents at the start of the ask.
+    const saved = await saveNotFound(user, 'Was ORD-55821 delivered?', [kept.document.id]);
+    expect(saved?.question).toMatchObject({
+      content: 'Was ORD-55821 delivered?',
+      redactionReason: null,
+    });
+    expect(saved?.conversation.title).toBe('Was ORD-55821 delivered?');
+    expect(saved?.answer.missingInfo).toEqual(['the delivery terms of ORD-55821']);
+  });
+
+  it('a deleted document that was retrieved is checked by its passages instead: a non-quoting question is kept', async () => {
+    const user = await lc.signup();
+    const gone = await lc.ready(user, handbook);
+    const c = await withUser(pool, user.id, async ({ client }) => {
+      const { rows } = await client.query<{ version_id: string; content: string }>(
+        'SELECT version_id, content FROM chunks WHERE document_id = $1 LIMIT 1',
+        [gone.document.id],
+      );
+      return rows[0] as { version_id: string; content: string };
+    });
+    expect((await lc.del(user, gone.document.id)).status).toBe(200);
+    const saved = await withUser(pool, user.id, (tx) =>
+      saveExchange(
+        tx,
+        null,
+        'Was ORD-55821 delivered?',
+        notFound,
+        [{ documentId: gone.document.id, versionId: c.version_id, text: c.content }],
+        [gone.document.id],
+      ),
+    );
+    expect(saved?.question).toMatchObject({
+      content: 'Was ORD-55821 delivered?',
+      redactionReason: null,
+    });
   });
 });
 

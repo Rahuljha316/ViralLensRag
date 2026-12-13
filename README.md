@@ -29,11 +29,22 @@ API keys.
 - **Delete** (`DELETE /api/documents/:id`): one transaction removes the document, every version,
   chunk, embedding and block, withdraws every answer that cited it, and queues its files for
   deletion. The deletion notice does not repeat the document's title.
-- **Your questions are kept**, unless a question quotes the removed text (a run of 8 or more
-  consecutive words): then it is replaced by a notice too. Conversation titles and "not found"
-  items are checked the same way. For a replacement, only text the new version no longer contains
-  counts as removed. Shorter quotes are not detected.
-- An answer being generated while its source is replaced or deleted is saved already withdrawn.
+- **Your questions are kept**, unless a question quotes the removed text: then it is replaced by a
+  notice too. A question quotes it when it shares a run of 8 or more consecutive words with it, or
+  an identifier: a reference or invoice number (`INV-2024-00817`), an e-mail address, a phone
+  number or an amount, compared without separators (`48,500` = `48500` = `48.500,00`;
+  `+1 555 123 4567` = `555-123-4567`). Ordinary numbers are not identifiers: numbers under four
+  digits, round numbers (`1000`, `25,000`), years 1900–2099, section numbers (`4.2`), durations
+  and units (`30 days`, `24V`). Conversation titles and "not found" items are checked the same
+  way. For a replacement, only what the new version no longer contains counts as removed.
+- An answer being generated while its source is replaced or deleted is saved already withdrawn,
+  and its question is checked against the passages it was given. If a document is deleted while a
+  question is being answered and none of its passages was retrieved, the question can no longer be
+  checked and is replaced by the notice.
+- **Not detected:** names and other short text without digits, dates written out
+  (`14 March 2025`), paraphrases, and quotes split across a section or table boundary. An
+  identifier is matched wherever it occurs: a question about another document that happens to
+  share an identifier with the removed one is redacted too.
 - Every 10 minutes the worker reconciles: versions stuck in processing are retried (and failed
   after `RECONCILE_GIVE_UP_HOURS`), and any chunks left on a version that is no longer current are
   removed. An hourly sweep deletes files no version references.

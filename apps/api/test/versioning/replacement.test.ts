@@ -267,3 +267,68 @@ describe('answers racing an activation', () => {
     expect(distinct?.n).toBe(distinct?.d);
   });
 });
+
+describe('identifiers (M6 follow-up)', () => {
+  const S_INVOICE = 'Invoice INV-2024-00817 was approved by the finance office.';
+  const S_HOTLINE = 'The supplier hotline is +1 555 123 4567.';
+  const Q_INVOICE = 'Was invoice INV-2024-00817 approved by the finance office?';
+  // Retrievable (every term is in the document); its only overlap with v1 is the phone number.
+  const Q_HOTLINE = 'Is the supplier hotline 555 123 4567?';
+  let idsV1: Buffer;
+  let idsV2: Buffer;
+  beforeAll(async () => {
+    idsV1 = await buildPdf([{ texts: lines([S_KEEP, S_INVOICE, S_HOTLINE]) }]);
+    // The invoice is dropped; the hotline is kept.
+    idsV2 = await buildPdf([{ texts: lines([S_KEEP, S_HOTLINE]) }]);
+  });
+
+  it('a question naming an identifier the new version dropped is redacted; one it still has is kept', async () => {
+    const user = await lc.signup();
+    const v1 = await lc.ready(user, idsV1, undefined, 'policy.pdf');
+    lc.llm.onGenerate = () => Promise.resolve(reply('STATUS: NOT_FOUND\nMISSING:\n'));
+    const dropped = await lc.askOk(user, Q_INVOICE);
+    const kept = await lc.askOk(user, Q_HOTLINE);
+    const v2 = await lc.upload(user, idsV2, v1.document.id);
+    expect(await lc.ingest(user.id, v2.version.id)).toBe('ready');
+
+    const d = await conversation(user, dropped.conversation.id);
+    expect(d.title).toBe(REDACTED_CONVERSATION_TITLE);
+    expect(d.messages[0]).toMatchObject({
+      content: QUESTION_NOTICE,
+      redactionReason: 'source_replaced',
+    });
+    const k = await conversation(user, kept.conversation.id);
+    expect(k.title).toBe(Q_HOTLINE);
+    expect(k.messages[0]).toMatchObject({ content: Q_HOTLINE, redactionReason: null });
+    expect(await findText(pool, user.id, '00817')).toEqual([]);
+  });
+
+  it('generated from v1, saved after v2 activated: the same rule applies at save', async () => {
+    for (const [question, redacted] of [
+      [Q_INVOICE, true],
+      [Q_HOTLINE, false],
+    ] as const) {
+      const user = await lc.signup();
+      const v1 = await lc.ready(user, idsV1, undefined, 'policy.pdf');
+      const v2 = await lc.upload(user, idsV2, v1.document.id);
+      lc.llm.onGenerate = async (call) => {
+        const answer = reply('STATUS: ANSWERED\n', [
+          'The documents say so.',
+          [citeText(call.passages, 'hotline')],
+        ]);
+        expect(await lc.ingest(user.id, v2.version.id)).toBe('ready');
+        return answer;
+      };
+      const body = await lc.askOk(user, question);
+      expect(body.answer).toMatchObject({
+        outcome: 'redacted',
+        redactionReason: 'source_replaced',
+      });
+      expect(body.question).toMatchObject(
+        redacted
+          ? { content: QUESTION_NOTICE, redactionReason: 'source_replaced' }
+          : { content: question, redactionReason: null },
+      );
+    }
+  });
+});

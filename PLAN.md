@@ -38,7 +38,7 @@ Brief constraints: TypeScript throughout; Next.js + Tailwind frontend; Express b
 | D7 | Retrieval: vector search + PostgreSQL full-text + RRF. Reranker deferred until evaluation shows a need. Retrieval scores are never proof of answerability. |
 | D8 | Generation with numbered passages and block-level citation pointers returned as structured output (one contract for Gemini and OpenAI), validated and mapped back to chunk, document, version and page. (Until the provider migration: Anthropic `search_result` blocks and native citations.) |
 | D9 | Valid citation pointers are not semantic proof: lexical check + automated LLM support checking. Unsupported claims are **removed** and the answer is downgraded to PARTIAL with an explanation. |
-| D10 | Replacement and deletion **redact** assistant messages that cited the old or deleted content, delete their citations and retrieval metadata, and keep the user's question, unless the question quotes removed text (M6: 8+ consecutive words; titles and missing items alike). |
+| D10 | Replacement and deletion **redact** assistant messages that cited the old or deleted content, delete their citations and retrieval metadata, and keep the user's question, unless the question quotes removed text (M6: 8+ consecutive words or a shared identifier; titles and missing items alike). |
 | D11 | Disclosure states exactly what goes to Voyage, Gemini and (on fallback) OpenAI. No retention or training claims until verified against current terms. |
 | D12 | Storage keys are globally unique and immutable. `delete-file` is idempotent and needs no user context. |
 | D13 | Staged uploads are cleaned up on rollback; an orphan sweeper is the backstop. |
@@ -297,7 +297,8 @@ Redacted messages are never included in history sent to the LLM. User questions 
 
 ### M6 implementation notes
 
-- **Question redaction.** Deletion (and activation, for the old version) also scans the user's questions, conversation titles and missing items for runs of 8+ consecutive normalised words of the removed content; matches are replaced by a fixed notice (a question keeps `role = 'user'`, gets `redaction_reason`; migration 0008 relaxes the check constraint). For a replacement, text the new version still contains is not "removed". The deletion notice omits the document title.
+- **Question redaction.** Deletion (and activation, for the old version) also scans the user's questions, conversation titles and missing items for runs of 8+ consecutive normalised words of the removed content, and (M6 follow-up) for identifiers it contains (`identifiers` in `redaction.ts`: reference/invoice numbers, e-mail addresses, phone numbers, amounts; separators normalised, ordinary numbers excluded); matches are replaced by a fixed notice (a question keeps `role = 'user'`, gets `redaction_reason`; migration 0008 relaxes the check constraint). For a replacement, a run or identifier the new version still contains is not "removed". The deletion notice omits the document title.
+- **In-flight deletion safeguard (M6 follow-up).** An ask records the user's document ids (ids only) at its start. At save, under the shared sources lock, a document present at the start but deleted since, whose passages were not retrieved, means the question cannot be checked against it: the question (and a new conversation's title, and missing items) is stored as the deletion notice. With no deletion overlapping the ask nothing changes.
 - **Locks.** Activation, deletion and reconciliation take a per-user advisory lock (`lockUserSources`, exclusive) before any row lock; saving an exchange takes it shared. This prevents deadlock (a save locks its conversation then documents; deletion locks a document then updates conversation titles) and guarantees the quote scan sees every committed question.
 - **In-flight answers.** `saveExchange` locks every retrieved document `FOR SHARE` (not only cited ones) and checks the question and missing items against retrieved passages whose version is no longer current (kept in memory, never stored).
 - **API.** `DELETE /api/documents/:id` → 200 `{ redactedAnswers, redactedQuestions }`; 404 for unknown, malformed or other users' ids.
@@ -488,6 +489,6 @@ Never cut: RLS and tests, transactional enqueue, activation and deletion with re
 - Mixed PDFs: image-only pages are not searchable.
 - The low-score early exit could skip an answerable question; the floor is tuned on the evaluation set.
 - Backups retain deleted data until they rotate out.
-- User questions are kept after redaction; quotes shorter than 8 words, or paraphrases, of removed text are not detected.
+- User questions are kept after redaction unless they share 8+ consecutive words or an identifier with removed text. Not detected: names and other short text without digits, written-out dates, paraphrases, quotes across section or table boundaries. An identifier shared with an unrelated document also redacts (false positive). A replacement activating during an ask is checked only against retrieved passages (the in-flight safeguard covers deletion).
 - Public signup: cost and abuse risk, limited by rate limits and quotas.
 - The storage quota is logical; physical disk usage briefly exceeds it while deletions are pending.

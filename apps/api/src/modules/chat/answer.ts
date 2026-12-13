@@ -10,6 +10,7 @@ import { parseAnswer, type ParsedAnswer } from './parse.js';
 import { checkSupport } from './support.js';
 import {
   documentStatus,
+  listDocumentIds,
   getConversation,
   loadHistory,
   saveExchange,
@@ -162,6 +163,8 @@ export async function answerQuestion(
     return {
       history: conversationId === null ? [] : await loadHistory(tx, conversationId),
       docs: await documentStatus(tx),
+      // Ids only: lets the save notice a document deleted while this question is answered.
+      documentIds: await listDocumentIds(tx),
     };
   });
   if (!pre) throw new ConversationNotFoundError();
@@ -366,7 +369,7 @@ export async function answerQuestion(
   // Step 9: question, answer and citations in one transaction, with the save-time check.
   progress('saving');
   const saved = await deps.withUser((tx) =>
-    saveExchange(tx, conversationId, question, draft, sources),
+    saveExchange(tx, conversationId, question, draft, sources, pre.documentIds),
   );
   if (!saved) throw new ConversationNotFoundError();
 
