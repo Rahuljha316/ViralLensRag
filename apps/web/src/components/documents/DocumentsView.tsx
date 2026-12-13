@@ -206,7 +206,10 @@ export function DocumentsView(): ReactNode {
   async function onUpload(e: SubmitEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     const file = fileRef.current?.files?.[0];
-    if (!file) return;
+    if (!file) {
+      setUploadError('Choose a PDF file first.');
+      return;
+    }
     setUploadError(null);
     setUploading(true);
     try {
@@ -238,7 +241,7 @@ export function DocumentsView(): ReactNode {
           ref={fileRef}
           type="file"
           accept="application/pdf,.pdf"
-          className="text-sm"
+          className="cursor-pointer text-sm text-slate-600 file:mr-3 file:cursor-pointer file:rounded-md file:border file:border-slate-300 file:bg-slate-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-100"
         />
         <button
           type="submit"
