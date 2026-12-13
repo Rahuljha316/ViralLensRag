@@ -36,7 +36,10 @@ x-app-env: &app-env
   # NODE_ENV=production (Secure, __Host- cookies) needs HTTPS in front.
   NODE_ENV: development
   LOG_LEVEL: ${LOG_LEVEL:-info}
-  DATABASE_URL_RUNTIME: postgres://app_runtime:${APP_RUNTIME_PASSWORD}@db:5432/rag
+  # The URL carries no password: the pg driver reads PGPASSWORD when the URL has none, so a
+  # password needs no URL encoding and may contain any character.
+  DATABASE_URL_RUNTIME: postgres://app_runtime@db:5432/rag
+  PGPASSWORD: ${APP_RUNTIME_PASSWORD}
   STORAGE_DIR: /data/storage
   VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
   EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
@@ -89,8 +92,11 @@ services:
     command: ['node', '--import', 'tsx', 'scripts/migrate.ts']
     restart: 'no'
     environment:
-      DATABASE_URL_OWNER: postgres://app_owner:${APP_OWNER_PASSWORD}@db:5432/rag
-      DATABASE_URL_RUNTIME: postgres://app_runtime:${APP_RUNTIME_PASSWORD}@db:5432/rag
+      # Migrations connect as app_owner only (the runtime URL is validated, not used), so
+      # PGPASSWORD is the owner's password. See x-app-env for why the URLs carry none.
+      DATABASE_URL_OWNER: postgres://app_owner@db:5432/rag
+      DATABASE_URL_RUNTIME: postgres://app_runtime@db:5432/rag
+      PGPASSWORD: ${APP_OWNER_PASSWORD}
     depends_on:
       db:
         condition: service_healthy

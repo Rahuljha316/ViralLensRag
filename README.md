@@ -141,7 +141,153 @@ models, quotas and limits); the native connection settings (`DATABASE_URL_*`, `A
 `STORAGE_DIR`) are replaced by container values, so the same `.env` serves both ways. Keys are
 runtime environment variables only: `.env` is excluded from the build context, and nothing secret
 is a build argument or part of an image (anyone with access to the Docker daemon can still read a
-container's environment with `docker inspect`). Database passwords must be URL-safe. The stack is
+container's environment with `docker inspect`). Database passwords may contain any character: the containers' connection URLs carry
+no password, which reaches the driver separately (`PGPASSWORD`). In `.env`, wrap a password that
+contains `# Chat with your documents
+
+Sign up, upload PDFs, and ask questions in plain language. Answers come **only** from your own
+documents, every statement carries a citation to the document, version and page it came from,
+and when the evidence is not there the app says so instead of guessing.
+
+TypeScript throughout: Next.js + Tailwind (UI), Express (API and background worker), PostgreSQL
+with pgvector (data, vectors, full-text search, sessions and the job queue). The retrieval-augmented
+generation pipeline is built from scratch: no LangChain/LlamaIndex or hosted "chat with PDF"
+product.
+
+- [Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) ·
+  [Database](#database-schema) · [Configuration](#configuration) · [How answering works](#how-a-pdf-becomes-answers)
+- [Security and isolation](#authentication-isolation-and-security) ·
+  [Replacement and deletion](#replacing-and-deleting-documents) ·
+  [Providers and data use](#providers-and-data-use)
+- [Tests and evaluation](#tests-and-evaluation) · [Decisions and trade-offs](#architecture-decisions-and-trade-offs) ·
+  [Limitations and risks](#limitations-and-known-risks) · [Submission status](#submission-status)
+
+Further reading: [PLAN.md](PLAN.md) (architecture and decision log),
+[docs/ai-setup.md](docs/ai-setup.md) (AI-assisted workflow and a caught AI mistake),
+[docs/ai-mistakes.md](docs/ai-mistakes.md), [docs/demo-script.md](docs/demo-script.md),
+[apps/api/eval/README.md](apps/api/eval/README.md) (evaluation results).
+
+## Features
+
+- **Accounts**: email and password signup/login, server-side sessions in an httpOnly cookie.
+- **Upload** PDFs up to 50 MB / 500 pages; 50 documents and 500 MB (logical) per user.
+  Processing runs in the background with visible status (queued, processing, ready, failed).
+- **PDF handling**: text per page with coordinates; table rows kept intact (cells that wrap over
+  several lines are merged); repeated headers and footers removed; hidden text dropped. Partly
+  scanned PDFs are processed with a warning listing the pages that could not be read; entirely
+  scanned PDFs are rejected with a clear message (no OCR).
+- **Chat**: hybrid search (vector + full-text), answers generated from the retrieved passages only,
+  follow-up questions understood in context, progress shown while an answer is prepared.
+- **Citations**: every statement is linked to the exact sentences or table rows it came from, with
+  document title, version and page(s). Citations are validated in code, not trusted from the model.
+- **Support checking**: before an answer is shown, every sentence is checked against the excerpts
+  it cites (a deterministic check on figures, dates and names, then an LLM check). Unsupported
+  statements are removed and the answer is marked partial.
+- **Honest outcomes**: _answered_, _partial_ (with what was not found), _conflict_ (both sides
+  cited), _not found_.
+- **Versions**: upload a new version of a document; the old one answers until the new one is ready,
+  then disappears completely, and answers that cited it are withdrawn.
+- **Deletion**: deleting a document removes the file and everything derived from it, and withdraws
+  answers that cited it.
+- **Isolation**: PostgreSQL row-level security on every table; nobody can see another user's
+  documents, passages, conversations or citations.
+
+## Quick start
+
+Prerequisites: Node.js ≥ 22.13 (`.nvmrc`: 24), pnpm ≥ 10, Docker (for PostgreSQL only).
+
+```sh
+pnpm install
+cp .env.example .env     # or let `pnpm dev` create it; then set VOYAGE_API_KEY and the LLM key (below)
+pnpm dev                 # one command: database, migrations, API, worker and web app
+```
+
+Open http://localhost:3000/signup to create an account, or http://localhost:3000/login to sign in.
+http://localhost:3000 itself goes to the chat page, which sends you to the login page when you are
+not signed in; a browser that is still signed in goes straight to the app (use **Sign out**, bottom
+left, or a private window to see the login and signup pages again).
+
+Choose the LLM provider with `LLM_PROVIDER` (`gemini`, the default, `openai` or `anthropic`) and set
+its key (`GEMINI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`); no other LLM key is needed
+(see [Providers and data use](#providers-and-data-use)).
+
+`pnpm dev` first checks that ports 3000 and 4000 are free and that no other Next.js dev server is
+running for `apps/web` (Next.js allows one per folder). Then it starts the database container,
+waits until it is healthy, applies migrations, and runs the API (port 4000), the worker and the
+web app (port 3000) together. It refuses to start, naming the missing variable, if
+`VOYAGE_API_KEY` or the selected LLM provider's key is not set. Ctrl+C, or any of the three exiting, stops all
+three and every process they started, and reports any it could not stop.
+
+To run beside another instance, set `WEB_PORT`, `API_PORT`, `API_URL` and `APP_ORIGINS` (for
+example 3100, 4100, `http://127.0.0.1:4100`, `http://localhost:3100`). Ports are never changed
+automatically.
+
+### If a port is already in use
+
+`pnpm dev` stops before starting anything and names the process holding the port. It never stops
+a process itself. For a process of this project (typically a copy left running by an earlier run
+whose terminal was closed or killed) it prints the command that stops it and everything it
+started, for example:
+
+```text
+[dev] Port 3000 (web) is already in use (EADDRINUSE on *).
+[dev]   PID 26100 node.exe, a process of this project:
+[dev]     "C:\Program Files\nodejs\node.exe" ...\next\dist\server\lib\start-server.js
+[dev]     started by PID 17280: node "...\apps\web\node_modules\.bin\\..\next\dist\bin\next" dev --port 3000
+[dev]     Its launcher has exited, so it is probably left over from an earlier run.
+[dev]     To stop it and everything it started:  taskkill /PID 17280 /T /F
+```
+
+Check the command line is what you expect, run the printed command, then `pnpm dev` again. For a
+process that is not part of this project, only its PID and program name are shown; stop it
+yourself if you are sure, or use other ports. To look by hand (PowerShell):
+
+```powershell
+Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object OwningProcess
+Get-CimInstance Win32_Process -Filter "ProcessId=<pid>" | Select-Object ProcessId, ParentProcessId, CommandLine
+```
+
+On macOS or Linux: `lsof -nP -iTCP:3000 -sTCP:LISTEN`. Do not stop every `node` process: other
+programs (editors, other projects) use Node too.
+
+The same steps one by one:
+
+```sh
+pnpm db:up            # PostgreSQL 17 + pgvector in Docker (creates .env from .env.example if missing)
+pnpm db:migrate       # migrations as app_owner
+pnpm dev:api          # API with reload (needs VOYAGE_API_KEY and the LLM provider's key)
+pnpm dev:worker       # ingestion worker with reload (needs VOYAGE_API_KEY)
+pnpm dev:web          # http://localhost:3000
+```
+
+Other commands: `pnpm db:down` (stop the container), `pnpm db:destroy` (also delete the data
+volume), `pnpm demo:pdfs` (write the demo PDFs to `./demo-pdfs/`).
+
+### Run everything in Docker
+
+The whole stack can also run in containers, with no Node.js or pnpm on the host:
+
+```sh
+cp .env.example .env     # set VOYAGE_API_KEY, LLM_PROVIDER and that provider's key
+docker compose up --build
+```
+
+Then open http://localhost:3000. [docker-compose.yml](docker-compose.yml) runs PostgreSQL 17 +
+pgvector (same bootstrap script, roles and RLS as `pnpm dev`), a one-shot `migrate` job (as
+`app_owner`), the API and the worker (as `app_runtime`, started only after the migrations
+succeeded) and the Next.js app (`next build` + `next start`). Only the web app is published, on
+127.0.0.1; the API and the database have no host ports, and the database sits on an internal
+network with no outside access. Uploaded files are in the `uploads` volume, shared by the API and
+the worker; database data is in `pgdata`. Both survive restarts and `docker compose down`;
+`docker compose down -v` deletes them.
+
+Compose reads `.env` only for the variables it lists (passwords, provider keys and selection,
+models, quotas and limits); the native connection settings (`DATABASE_URL_*`, `API_HOST`,
+`STORAGE_DIR`) are replaced by container values, so the same `.env` serves both ways. Keys are
+runtime environment variables only: `.env` is excluded from the build context, and nothing secret
+is a build argument or part of an image (anyone with access to the Docker daemon can still read a
+container's environment with `docker inspect`). , `#`, spaces or quotes in single quotes (`APP_RUNTIME_PASSWORD='p@ss w#rd$1'`);
+for `pnpm dev`, percent-encode it inside `DATABASE_URL_*` (`p%40ss%20w%23rd%241`). The stack is
 a separate Compose project with its own volumes, so it never shares data with `pnpm dev`'s
 database; set `WEB_PORT` to use another host port. The API runs with `NODE_ENV=development`
 (non-Secure cookies), because the stack is served over plain HTTP.
