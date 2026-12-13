@@ -9,8 +9,10 @@ import {
   ORPHAN_SWEEP_CRON,
   QUEUE,
   QUEUE_DEFINITIONS,
+  ingestExpireFromEnv,
   ingestExpireInSeconds,
 } from '../../src/modules/jobs/queues.js';
+import { chatEnvSchema, parseEnv, workerEnvSchema } from '../../src/config/env.js';
 import { createUser, runtimePool, testEnv } from '../helpers/db.js';
 import { startBoss } from '../helpers/documents.js';
 
@@ -59,8 +61,8 @@ describe('production pg-boss options', () => {
 
   it('ensureQueues is idempotent and re-applies changed options', async () => {
     await worker.updateQueue(QUEUE.deleteFile, { retryLimit: 1 });
-    await ensureQueues(worker);
-    await ensureQueues(worker);
+    await ensureQueues(worker, { ingestExpireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS });
+    await ensureQueues(worker, { ingestExpireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS });
     expect(await worker.getQueue(QUEUE.deleteFile)).toMatchObject({ retryLimit: 10 });
   });
 
@@ -96,7 +98,7 @@ describe('production pg-boss options', () => {
     const apiErrors: unknown[] = [];
     api.on('error', (e: unknown) => apiErrors.push(e));
     await api.start();
-    await ensureQueues(api);
+    await ensureQueues(api, { ingestExpireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS });
     await api.stop({ graceful: false });
     expect(apiErrors).toEqual([]);
   });
@@ -139,32 +141,74 @@ describe('ingest job expiry (derived from the rate limits)', () => {
     expect(ingestExpireInSeconds({ ...defaults, rpm: 1, tpm: 100 })).toBe(24 * 60 * 60);
   });
 
-  it('the worker applies its derived expiry; the API leaves it; new jobs carry it', async () => {
+  // Non-default settings, so a value left from the defaults would show: 300 pages and 5K TPM
+  // (4K for documents): 180K tokens / 4K = 45 min; 45 × 1.5 min + 180 s + 300 s = 4,530 s.
+  const settings = { MAX_PAGES: '300', EMBEDDING_TPM: '5000', EMBEDDING_BATCH_MAX_TOKENS: '4000' };
+  const apiEnv = parseEnv(chatEnvSchema, { VOYAGE_API_KEY: 'v', GEMINI_API_KEY: 'g', ...settings });
+  const workerEnv = parseEnv(workerEnvSchema, {
+    DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag',
+    VOYAGE_API_KEY: 'v',
+    ...settings,
+  });
+  const EXPECTED = 4530;
+
+  async function jobExpiry(versionId: string): Promise<number[]> {
+    const { rows } = await pool.query<{ expire_seconds: number }>(
+      `SELECT expire_seconds FROM pgboss.job WHERE name = $1 AND data ->> 'versionId' = $2`,
+      [QUEUE.ingest, versionId],
+    );
+    return rows.map((r) => r.expire_seconds);
+  }
+
+  async function upload(boss: PgBoss): Promise<string> {
+    const userId = await createUser(pool);
+    const versionId = randomUUID();
+    await withUser(pool, userId, (tx) => new JobSender(boss).sendIngest(tx, { userId, versionId }));
+    return versionId;
+  }
+
+  async function withApi(fn: (api: PgBoss) => Promise<void>): Promise<void> {
+    const api = new PgBoss({ ...bossOptions(testEnv.TEST_DATABASE_URL_RUNTIME, 'api'), max: 1 });
+    await api.start();
     try {
-      await ensureQueues(worker, { ingestExpireInSeconds: 5000 });
-      expect(await worker.getQueue(QUEUE.ingest)).toMatchObject({ expireInSeconds: 5000 });
-
-      // The API reads none of the settings: its ensureQueues keeps the worker's value.
-      await ensureQueues(worker);
-      expect(await worker.getQueue(QUEUE.ingest)).toMatchObject({ expireInSeconds: 5000 });
-
-      // pg-boss copies the queue's expiry onto each job when it is sent.
-      const userId = await createUser(pool);
-      const versionId = randomUUID();
-      await withUser(pool, userId, (tx) =>
-        new JobSender(worker).sendIngest(tx, { userId, versionId }),
-      );
-      const { rows } = await pool.query<{ expire_seconds: number }>(
-        `SELECT expire_seconds FROM pgboss.job WHERE name = $1 AND data ->> 'versionId' = $2`,
-        [QUEUE.ingest, versionId],
-      );
-      expect(rows).toEqual([{ expire_seconds: 5000 }]);
-      await pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data ->> 'versionId' = $2`, [
-        QUEUE.ingest,
-        versionId,
-      ]);
+      // A fresh database: the ingest queue does not exist until a process creates it.
+      await worker.deleteQueue(QUEUE.ingest);
+      expect(await worker.getQueue(QUEUE.ingest)).toBeNull();
+      await fn(api);
     } finally {
+      await api.stop({ graceful: false });
       await ensureQueues(worker, { ingestExpireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS });
     }
+  }
+
+  it('the API and the worker compute the same expiry from the same settings', () => {
+    expect(ingestExpireFromEnv(apiEnv)).toBe(EXPECTED);
+    expect(ingestExpireFromEnv(workerEnv)).toBe(EXPECTED);
+    expect(EXPECTED).not.toBe(DEFAULT_INGEST_EXPIRE_SECONDS);
+  });
+
+  it('API first on a fresh database: an upload sent before the worker starts gets the computed expiry', async () => {
+    await withApi(async (api) => {
+      await ensureQueues(api, { ingestExpireInSeconds: ingestExpireFromEnv(apiEnv) });
+      expect(await api.getQueue(QUEUE.ingest)).toMatchObject({ expireInSeconds: EXPECTED });
+
+      // pg-boss copies the queue's expiry onto the job when it is sent: the worker is not running.
+      const versionId = await upload(api);
+      expect(await jobExpiry(versionId)).toEqual([EXPECTED]);
+
+      // The worker starts later with the same settings: nothing changes.
+      await ensureQueues(worker, { ingestExpireInSeconds: ingestExpireFromEnv(workerEnv) });
+      expect(await worker.getQueue(QUEUE.ingest)).toMatchObject({ expireInSeconds: EXPECTED });
+      expect(await jobExpiry(versionId)).toEqual([EXPECTED]);
+    });
+  });
+
+  it('worker first, then the API: the same expiry, and API uploads carry it', async () => {
+    await withApi(async (api) => {
+      await ensureQueues(worker, { ingestExpireInSeconds: ingestExpireFromEnv(workerEnv) });
+      await ensureQueues(api, { ingestExpireInSeconds: ingestExpireFromEnv(apiEnv) });
+      expect(await worker.getQueue(QUEUE.ingest)).toMatchObject({ expireInSeconds: EXPECTED });
+      expect(await jobExpiry(await upload(api))).toEqual([EXPECTED]);
+    });
   });
 });

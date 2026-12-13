@@ -12,6 +12,7 @@ import { DEFAULT_CHAT_CONFIG, type AppConfig, type ChatConfig } from '../src/con
 import { withUser } from '../src/db/withUser.js';
 import { handleIngest, type IngestOutcome } from '../src/modules/ingestion/ingest.js';
 import { JobSender, bossOptions, ensureQueues } from '../src/modules/jobs/boss.js';
+import { DEFAULT_INGEST_EXPIRE_SECONDS } from '../src/modules/jobs/queues.js';
 import type { EmbeddingProvider } from '../src/providers/embedding/types.js';
 import type { LlmProvider } from '../src/providers/llm/types.js';
 import { LocalDiskStorage } from '../src/storage/LocalDiskStorage.js';
@@ -96,7 +97,7 @@ export class EvalEnv {
     const boss = new PgBoss({ ...bossOptions(opts.runtimeUrl, 'api'), max: 2 });
     boss.on('error', () => undefined);
     await boss.start();
-    await ensureQueues(boss);
+    await ensureQueues(boss, { ingestExpireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS });
     return new EvalEnv(
       opts.pool,
       boss,

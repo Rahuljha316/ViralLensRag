@@ -268,6 +268,25 @@ function checkBatchTokens(
 }
 
 /**
+ * The settings the ingest job expiry is derived from (ingestExpireFromEnv in queues.ts). Read by
+ * both the worker and the API, so whichever process creates or updates the ingest queue gives it
+ * the same expiry, and a job enqueued before the worker has started still gets the right one.
+ */
+const ingestJobFields = {
+  /** Estimated tokens per embedding request (the estimate over-counts). */
+  EMBEDDING_BATCH_MAX_TOKENS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(120_000)
+    .default(DEFAULT_MAX_BATCH_TOKENS),
+  ...embeddingRateFields,
+  MAX_PAGES: positiveInt.default(500),
+  /** Wall-clock limit for parsing one PDF in its worker thread. */
+  EXTRACT_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(600).default(180),
+};
+
+/**
  * Ingestion settings (M3, PLAN.md §4, §9–10). The embedding model is recorded on every chunk;
  * retrieval filters on it, so changing it makes existing documents unsearchable until reprocessed.
  */
@@ -279,18 +298,8 @@ const ingestionFields = {
   /** Fixed by the chunks.embedding column type, vector(1024). */
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
   EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(128),
-  /** Estimated tokens per embedding request (the estimate over-counts). */
-  EMBEDDING_BATCH_MAX_TOKENS: z.coerce
-    .number()
-    .int()
-    .min(100)
-    .max(120_000)
-    .default(DEFAULT_MAX_BATCH_TOKENS),
-  ...embeddingRateFields,
+  ...ingestJobFields,
   MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
-  MAX_PAGES: positiveInt.default(500),
-  /** Wall-clock limit for parsing one PDF in its worker thread. */
-  EXTRACT_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(600).default(180),
   /** Heap limit of the PDF worker thread. */
   EXTRACT_MAX_HEAP_MB: z.coerce.number().int().min(128).max(8192).default(1024),
 };
@@ -337,8 +346,11 @@ export const chatEnvFields = z.object({
   VOYAGE_BASE_URL: providerBaseUrl,
   EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
-  /** Shared with the worker; see embeddingRateFields. */
-  ...embeddingRateFields,
+  /**
+   * Shared with the worker: the embedding rate limits (embeddingRateFields), and the settings the
+   * ingest queue expiry is derived from, which the API applies too when it creates the queue.
+   */
+  ...ingestJobFields,
   /**
    * LLM_PROVIDER (default gemini) handles every LLM operation (rewrite, answer, support check);
    * LLM_FALLBACK_PROVIDER, only when set, is called after a retryable failure of the primary
@@ -362,7 +374,9 @@ export const chatEnvFields = z.object({
   CHAT_RATE_LIMIT_PER_HOUR: positiveInt.default(120),
 });
 
-export const chatEnvSchema = chatEnvFields.superRefine(checkLlmKeys, alwaysCheck);
+export const chatEnvSchema = chatEnvFields
+  .superRefine(checkLlmKeys, alwaysCheck)
+  .superRefine(checkBatchTokens);
 
 export type ChatEnv = z.infer<typeof chatEnvSchema>;
 export type HttpEnv = z.infer<typeof httpEnvSchema>;

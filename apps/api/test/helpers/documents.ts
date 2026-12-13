@@ -12,6 +12,7 @@ import {
   ensureQueues,
   type BossRole,
 } from '../../src/modules/jobs/boss.js';
+import { DEFAULT_INGEST_EXPIRE_SECONDS } from '../../src/modules/jobs/queues.js';
 import { LocalDiskStorage } from '../../src/storage/LocalDiskStorage.js';
 import { testEnv } from './db.js';
 import { testConfig } from './http.js';
@@ -36,7 +37,7 @@ export async function startBoss(
   const errors: unknown[] = [];
   boss.on('error', (e: unknown) => errors.push(e));
   await boss.start();
-  await ensureQueues(boss);
+  await ensureQueues(boss, { ingestExpireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS });
   return { boss, errors };
 }
 

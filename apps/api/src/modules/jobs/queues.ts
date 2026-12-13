@@ -65,10 +65,24 @@ export function ingestExpireInSeconds(s: IngestTimingSettings): number {
   return Math.min(INGEST_EXPIRE_MAX_SECONDS, Math.max(INGEST_EXPIRE_MIN_SECONDS, seconds));
 }
 
-/**
- * The ingest expiry for the default settings. The API creates queues with it; the worker, which
- * reads the actual settings, re-applies the derived value at startup (ensureQueues).
- */
+/** The ingest job expiry from the settings both the API and the worker read (ingestJobFields). */
+export function ingestExpireFromEnv(env: {
+  MAX_PAGES: number;
+  EXTRACT_TIMEOUT_SECONDS: number;
+  EMBEDDING_RPM: number;
+  EMBEDDING_TPM: number;
+  EMBEDDING_BATCH_MAX_TOKENS: number;
+}): number {
+  return ingestExpireInSeconds({
+    maxPages: env.MAX_PAGES,
+    extractTimeoutSeconds: env.EXTRACT_TIMEOUT_SECONDS,
+    rpm: env.EMBEDDING_RPM,
+    tpm: env.EMBEDDING_TPM,
+    batchMaxTokens: env.EMBEDDING_BATCH_MAX_TOKENS,
+  });
+}
+
+/** The ingest expiry for the default settings (the queue definition; tests and scripts). */
 export const DEFAULT_INGEST_EXPIRE_SECONDS = ingestExpireInSeconds({
   maxPages: 500,
   extractTimeoutSeconds: 180,

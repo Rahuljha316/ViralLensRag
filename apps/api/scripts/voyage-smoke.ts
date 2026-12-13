@@ -24,6 +24,7 @@ import { createLogger } from '../src/logger.js';
 import { insertDocument, insertVersion } from '../src/modules/documents/repository.js';
 import { handleIngest } from '../src/modules/ingestion/ingest.js';
 import { JobSender, bossOptions, ensureQueues } from '../src/modules/jobs/boss.js';
+import { DEFAULT_INGEST_EXPIRE_SECONDS } from '../src/modules/jobs/queues.js';
 import { VoyageEmbeddingProvider } from '../src/providers/embedding/voyage.js';
 import { newStorageKey } from '../src/storage/keys.js';
 import { LocalDiskStorage } from '../src/storage/LocalDiskStorage.js';
@@ -102,7 +103,7 @@ const storage = new LocalDiskStorage(await mkdtemp(join(tmpdir(), 'rag-smoke-'))
 try {
   await storage.init();
   await boss.start();
-  await ensureQueues(boss);
+  await ensureQueues(boss, { ingestExpireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS });
   const jobs = new JobSender(boss);
   const embedder = new VoyageEmbeddingProvider({ apiKey, model, dimensions: DIMS, baseUrl });
 

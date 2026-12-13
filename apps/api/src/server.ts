@@ -8,6 +8,7 @@ import { createLogger } from './logger.js';
 import { safeError, startupErrorMessage } from './logging/safeError.js';
 import { purgeExpiredSessions } from './modules/auth/repository.js';
 import { JobSender, createBoss, ensureQueues } from './modules/jobs/boss.js';
+import { ingestExpireFromEnv } from './modules/jobs/queues.js';
 import {
   createEmbeddingProvider,
   createEmbeddingRateLimiter,
@@ -51,7 +52,8 @@ async function main(): Promise<void> {
   // Send-only pg-boss instance (no supervision, no cron), as app_runtime.
   const boss = createBoss(env.DATABASE_URL_RUNTIME, 'api', logger);
   await boss.start();
-  await ensureQueues(boss);
+  // Same expiry as the worker computes, so an upload sent before the worker starts gets it too.
+  await ensureQueues(boss, { ingestExpireInSeconds: ingestExpireFromEnv(chatEnv) });
 
   const { app, verifier } = createApp({
     pool,

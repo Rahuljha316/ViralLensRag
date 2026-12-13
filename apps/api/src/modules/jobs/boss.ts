@@ -47,21 +47,19 @@ export function createBoss(connectionString: string, role: BossRole, logger?: Lo
  * definitions. A send to a queue that does not exist fails, so the API and the worker both run
  * this at startup.
  *
- * The ingest job expiry depends on the worker's settings (page limit, extraction time, embedding
- * rate limits: ingestExpireInSeconds). The worker passes it and it is applied; the API, which
- * does not read those settings, passes nothing and leaves an existing queue's expiry as the
- * worker set it (a queue the API creates first gets the default-settings value).
+ * The ingest job expiry depends on the settings (page limit, extraction time, embedding rate
+ * limits: ingestExpireFromEnv), which the API and the worker both read. Both pass it, so
+ * whichever process creates or updates the queue first gives it the same value, and pg-boss
+ * copies it onto every job when the job is sent.
  */
 export async function ensureQueues(
   boss: PgBoss,
-  opts: { ingestExpireInSeconds?: number } = {},
+  opts: { ingestExpireInSeconds: number },
 ): Promise<void> {
   for (const definition of QUEUE_DEFINITIONS) {
     const { name } = definition;
     const options = { ...definition.options };
-    if (name === QUEUE.ingest && opts.ingestExpireInSeconds !== undefined) {
-      options.expireInSeconds = opts.ingestExpireInSeconds;
-    }
+    if (name === QUEUE.ingest) options.expireInSeconds = opts.ingestExpireInSeconds;
     const existing = await boss.getQueue(name);
     if (!existing) {
       await boss.createQueue(name, options);
@@ -75,9 +73,6 @@ export async function ensureQueues(
     // Policy cannot change after creation (checked above); everything else is re-applied.
     const updatable = { ...options };
     delete updatable.policy;
-    if (name === QUEUE.ingest && opts.ingestExpireInSeconds === undefined) {
-      delete updatable.expireInSeconds;
-    }
     await boss.updateQueue(name, updatable);
   }
 }
