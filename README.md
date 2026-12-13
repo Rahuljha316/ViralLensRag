@@ -57,14 +57,49 @@ cp .env.example .env     # or let `pnpm dev` create it; then set VOYAGE_API_KEY 
 pnpm dev                 # one command: database, migrations, API, worker and web app
 ```
 
-Open http://localhost:3000. `pnpm dev` starts the database container and waits until it is healthy,
-applies migrations, then runs the API (port 4000), the worker and the web app (port 3000) together;
-Ctrl+C stops all three. It refuses to start, naming the missing variable, if `VOYAGE_API_KEY` or
-`GEMINI_API_KEY` is not set.
+Open http://localhost:3000/signup to create an account, or http://localhost:3000/login to sign in.
+http://localhost:3000 itself goes to the chat page, which sends you to the login page when you are
+not signed in; a browser that is still signed in goes straight to the app (use **Sign out**, bottom
+left, or a private window to see the login and signup pages again).
 
-Stop any other copy of the app first: ports 3000 and 4000 must be free, and Next.js allows one
-dev server per directory. To run beside another instance, set `WEB_PORT`, `API_PORT`, `API_URL`
-and `APP_ORIGINS` (for example 3100, 4100, `http://127.0.0.1:4100`, `http://localhost:3100`).
+`pnpm dev` first checks that ports 3000 and 4000 are free and that no other Next.js dev server is
+running for `apps/web` (Next.js allows one per folder). Then it starts the database container,
+waits until it is healthy, applies migrations, and runs the API (port 4000), the worker and the
+web app (port 3000) together. It refuses to start, naming the missing variable, if
+`VOYAGE_API_KEY` or `GEMINI_API_KEY` is not set. Ctrl+C, or any of the three exiting, stops all
+three and every process they started, and reports any it could not stop.
+
+To run beside another instance, set `WEB_PORT`, `API_PORT`, `API_URL` and `APP_ORIGINS` (for
+example 3100, 4100, `http://127.0.0.1:4100`, `http://localhost:3100`). Ports are never changed
+automatically.
+
+### If a port is already in use
+
+`pnpm dev` stops before starting anything and names the process holding the port. It never stops
+a process itself. For a process of this project (typically a copy left running by an earlier run
+whose terminal was closed or killed) it prints the command that stops it and everything it
+started, for example:
+
+```text
+[dev] Port 3000 (web) is already in use (EADDRINUSE on *).
+[dev]   PID 26100 node.exe, a process of this project:
+[dev]     "C:\Program Files\nodejs\node.exe" ...\next\dist\server\lib\start-server.js
+[dev]     started by PID 17280: node "...\apps\web\node_modules\.bin\\..\next\dist\bin\next" dev --port 3000
+[dev]     Its launcher has exited, so it is probably left over from an earlier run.
+[dev]     To stop it and everything it started:  taskkill /PID 17280 /T /F
+```
+
+Check the command line is what you expect, run the printed command, then `pnpm dev` again. For a
+process that is not part of this project, only its PID and program name are shown; stop it
+yourself if you are sure, or use other ports. To look by hand (PowerShell):
+
+```powershell
+Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object OwningProcess
+Get-CimInstance Win32_Process -Filter "ProcessId=<pid>" | Select-Object ProcessId, ParentProcessId, CommandLine
+```
+
+On macOS or Linux: `lsof -nP -iTCP:3000 -sTCP:LISTEN`. Do not stop every `node` process: other
+programs (editors, other projects) use Node too.
 
 The same steps one by one:
 
@@ -392,7 +427,13 @@ aistudio.google.com/docs/terms, "Effective March 23, 2026"),
 pnpm db:up && pnpm db:reset:test   # once: the rag_test database
 pnpm test                          # API (Vitest + supertest, real PostgreSQL) and web (Vitest + Testing Library)
 pnpm lint && pnpm typecheck && pnpm format:check
+pnpm test:scripts                  # scripts/dev.mjs: port checks and stopping (node:test, no database)
 ```
+
+`pnpm test:scripts` covers the `pnpm dev` port checks against real sockets and processes, and
+stopping: a server whose launcher has already exited, a failing service stopping the others, and,
+on Windows, a real Ctrl+C sent to a console (it opens a minimised console window for a few
+seconds). Some tests need Windows and are skipped elsewhere.
 
 The test suite needs no API keys and never calls a real provider: embeddings and the LLM are
 fakes, and the database is real (as `app_runtime`, with RLS). It covers RLS and isolation (every
@@ -460,6 +501,11 @@ never called by any script unless explicitly selected.
 - **Public signup** brings cost and abuse risk, limited by rate limits and quotas. The storage
   quota is logical; physical disk use briefly exceeds it while deletions are pending.
 - **Single-node design**: local disk storage, one worker; no horizontal scaling story yet.
+- **`pnpm dev` cannot clean up if it is killed itself** (ended from Task Manager, or
+  `taskkill /F` on it): the services keep running. The next `pnpm dev` names them and the
+  command to stop them. Ctrl+C and a failing service are tested on Windows; closing the console
+  window uses the same stop (Windows allows a few seconds) but is not tested. On macOS and Linux
+  the stop relies on process groups and has not been run here.
 
 ## Submission status
 

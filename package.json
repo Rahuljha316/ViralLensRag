@@ -15,6 +15,7 @@
     "db:migrate": "pnpm --filter @app/api db:migrate",
     "db:reset:test": "pnpm --filter @app/api db:reset:test",
     "test": "pnpm -r --workspace-concurrency=1 test",
+    "test:scripts": "node --test scripts/test/",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
