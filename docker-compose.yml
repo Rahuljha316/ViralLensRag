@@ -1,0 +1,201 @@
+# Full application stack: `docker compose up --build`, then open http://localhost:3000.
+#
+#   db       PostgreSQL 17 + pgvector; roles and databases from docker/db/init (as for pnpm dev)
+#   migrate  one-shot: applies the migrations as app_owner, then exits
+#   api      Express API as app_runtime (starts after migrate has succeeded)
+#   worker   background ingestion as app_runtime (starts after migrate has succeeded)
+#   web      Next.js; the only service published to the host, on 127.0.0.1 only
+#
+# The API and the database have no published ports. The database sits on an internal network
+# with no outside access; the API and worker also join the default network to reach the AI
+# providers. Uploaded files live in the `uploads` volume, shared by the API and the worker;
+# database data lives in `pgdata`. Both survive restarts and `docker compose down` (only
+# `docker compose down -v` deletes them).
+#
+# Settings come from the repository's .env (Compose reads it for the ${...} values below):
+# database passwords, VOYAGE_API_KEY, LLM_PROVIDER, the selected provider's key and an optional
+# LLM_FALLBACK_PROVIDER. Only the variables listed here reach a container; the native
+# connection settings in .env (DATABASE_URL_*, API_HOST, STORAGE_DIR...) are not used.
+# Keys are runtime environment variables only: never build arguments, never in an image.
+#
+# Offline run with mocked providers (no real provider calls):
+#   docker compose -f docker-compose.yml -f docker-compose.mock.yml up --build
+#
+# A separate project from docker-compose.db.yml (pnpm dev), with its own volumes, so the two
+# never share a database. Stop one before starting the other only if their ports clash.
+name: virallens-rag-stack
+
+x-db-passwords: &db-passwords
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (copy .env.example)}
+  APP_OWNER_PASSWORD: ${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD in .env (copy .env.example)}
+  APP_RUNTIME_PASSWORD: ${APP_RUNTIME_PASSWORD:?set APP_RUNTIME_PASSWORD in .env (copy .env.example)}
+
+# Settings shared by the API and the worker. An empty value means "use the default".
+x-app-env: &app-env
+  # The stack is served over plain HTTP on localhost, so session cookies cannot be Secure;
+  # NODE_ENV=production (Secure, __Host- cookies) needs HTTPS in front.
+  NODE_ENV: development
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL_RUNTIME: postgres://app_runtime:${APP_RUNTIME_PASSWORD}@db:5432/rag
+  STORAGE_DIR: /data/storage
+  VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+  EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-}
+  MAX_FILE_BYTES: ${MAX_FILE_BYTES:-}
+  MAX_PAGES: ${MAX_PAGES:-}
+  UPLOAD_TRANSACTION_TIMEOUT_SECONDS: ${UPLOAD_TRANSACTION_TIMEOUT_SECONDS:-}
+  ORPHAN_GRACE_MINUTES: ${ORPHAN_GRACE_MINUTES:-}
+
+x-app-service: &app-service
+  build:
+    context: .
+    target: api
+  image: virallens-rag-stack/api:local
+  init: true
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  volumes:
+    - uploads:/data/storage
+  networks: [backend, default]
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    restart: unless-stopped
+    environment:
+      <<: *db-passwords
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # The same bootstrap as docker-compose.db.yml: roles, databases, pgvector.
+      - ./docker/db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP check: succeeds only after initialisation, once the real server is listening.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d rag_test']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    networks: [backend]
+
+  migrate:
+    build:
+      context: .
+      target: api
+    image: virallens-rag-stack/api:local
+    command: ['node', '--import', 'tsx', 'scripts/migrate.ts']
+    restart: 'no'
+    environment:
+      DATABASE_URL_OWNER: postgres://app_owner:${APP_OWNER_PASSWORD}@db:5432/rag
+      DATABASE_URL_RUNTIME: postgres://app_runtime:${APP_RUNTIME_PASSWORD}@db:5432/rag
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+
+  api:
+    <<: *app-service
+    environment:
+      <<: *app-env
+      API_HOST: 0.0.0.0
+      API_PORT: 4000
+      # The browser's origin, forwarded by the web app's /api proxy.
+      APP_ORIGINS: http://localhost:${WEB_PORT:-3000},http://127.0.0.1:${WEB_PORT:-3000}
+      # Requests arrive from the web container on the private Compose network.
+      TRUST_PROXY: uniquelocal
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-}
+      LOGIN_RATE_LIMIT_PER_15_MIN: ${LOGIN_RATE_LIMIT_PER_15_MIN:-}
+      SIGNUP_RATE_LIMIT_PER_HOUR: ${SIGNUP_RATE_LIMIT_PER_HOUR:-}
+      UPLOAD_RATE_LIMIT_PER_HOUR: ${UPLOAD_RATE_LIMIT_PER_HOUR:-}
+      CHAT_RATE_LIMIT_PER_HOUR: ${CHAT_RATE_LIMIT_PER_HOUR:-}
+      MAX_DOCUMENTS_PER_USER: ${MAX_DOCUMENTS_PER_USER:-}
+      MAX_STORAGE_BYTES_PER_USER: ${MAX_STORAGE_BYTES_PER_USER:-}
+      # LLM selection: LLM_PROVIDER (default gemini) and, only if set, LLM_FALLBACK_PROVIDER.
+      # Only the selected providers' keys are required. The worker gets no LLM key.
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    # The API stops accepting connections, finishes requests, then stops pg-boss (10 s).
+    stop_grace_period: 30s
+
+  worker:
+    <<: *app-service
+    command: ['node', '--import', 'tsx', 'src/worker.ts']
+    environment:
+      <<: *app-env
+      EXTRACT_TIMEOUT_SECONDS: ${EXTRACT_TIMEOUT_SECONDS:-}
+      EXTRACT_MAX_HEAP_MB: ${EXTRACT_MAX_HEAP_MB:-}
+      RECONCILE_STALE_MINUTES: ${RECONCILE_STALE_MINUTES:-}
+      RECONCILE_GIVE_UP_HOURS: ${RECONCILE_GIVE_UP_HOURS:-}
+      WORKER_HEARTBEAT_FILE: /tmp/worker-heartbeat
+    healthcheck:
+      # Healthy while the worker refreshes its heartbeat file (every 15 s).
+      test:
+        - CMD
+        - node
+        - -e
+        - "const fs = require('fs'); try { process.exit(Date.now() - fs.statSync('/tmp/worker-heartbeat').mtimeMs < 60000 ? 0 : 1) } catch { process.exit(1) }"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    # pg-boss waits up to 30 s for running jobs before the worker exits.
+    stop_grace_period: 45s
+
+  web:
+    build:
+      context: .
+      target: web
+    image: virallens-rag-stack/web:local
+    init: true
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:4000
+    ports:
+      # Localhost only. WEB_PORT changes the host port (then open http://localhost:<WEB_PORT>).
+      - '127.0.0.1:${WEB_PORT:-3000}:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/login', { redirect: 'manual' }).then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    stop_grace_period: 15s
+    networks: [default]
+
+networks:
+  # No outside access: the database is reachable only by migrate, api and worker.
+  backend:
+    internal: true
+  default: {}
+
+volumes:
+  pgdata:
+  uploads:

@@ -29,6 +29,9 @@ type LlmEnv = Pick<
   | 'OPENAI_MODEL'
   | 'ANTHROPIC_API_KEY'
   | 'ANTHROPIC_MODEL'
+  | 'GEMINI_BASE_URL'
+  | 'OPENAI_BASE_URL'
+  | 'ANTHROPIC_BASE_URL'
 >;
 
 export function llmSelection(env: LlmEnv): LlmSelection {
@@ -54,11 +57,26 @@ export function createChatModel(
   const model = env[LLM_MODEL_VARS[provider]];
   switch (provider) {
     case 'gemini':
-      return new GeminiChatModel({ apiKey, model, timeoutMs });
+      return new GeminiChatModel({
+        apiKey,
+        model,
+        timeoutMs,
+        ...optional('baseUrl', env.GEMINI_BASE_URL),
+      });
     case 'openai':
-      return new OpenAiChatModel({ apiKey, model, timeoutMs });
+      return new OpenAiChatModel({
+        apiKey,
+        model,
+        timeoutMs,
+        ...optional('baseURL', env.OPENAI_BASE_URL),
+      });
     case 'anthropic':
-      return new AnthropicChatModel({ apiKey, model, timeoutMs });
+      return new AnthropicChatModel({
+        apiKey,
+        model,
+        timeoutMs,
+        ...optional('baseURL', env.ANTHROPIC_BASE_URL),
+      });
   }
 }
 
@@ -79,4 +97,23 @@ export function createLlmProvider(env: ChatEnv, logger: Logger): LlmProvider {
     ? new ContractLlmProvider(createChatModel(env.LLM_FALLBACK_PROVIDER, env, timeoutMs), limits)
     : null;
   return new FallbackLlmProvider(primary, fallback, logger);
+}
+
+/** `{ [key]: value }` when a value is set, else `{}` (exactOptionalPropertyTypes-safe). */
+function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
+  return value ? ({ [key]: value } as Record<K, string>) : {};
+}
+
+const BASE_URL_VARS = [
+  'VOYAGE_BASE_URL',
+  'GEMINI_BASE_URL',
+  'OPENAI_BASE_URL',
+  'ANTHROPIC_BASE_URL',
+] as const;
+
+/** Names of the `*_BASE_URL` settings in use, for startup logs. Never the URLs themselves. */
+export function overriddenEndpoints(
+  env: Partial<Record<(typeof BASE_URL_VARS)[number], string | undefined>>,
+): string[] {
+  return BASE_URL_VARS.filter((name) => Boolean(env[name]));
 }

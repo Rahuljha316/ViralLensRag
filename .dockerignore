@@ -1,0 +1,30 @@
+# Keep secrets, local state and build output out of the build context and the images.
+.env
+.env.*
+**/.env
+**/.env.*
+.git
+.claude
+**/node_modules
+**/.next
+**/dist
+**/out
+**/coverage
+**/*.tsbuildinfo
+*.log
+
+# Local file storage and documents
+storage
+data
+demo-pdfs
+*.pdf
+*.html
+
+# Not needed in the images
+docs
+PLAN.md
+README.md
+apps/api/test
+apps/api/eval/results
+apps/web/test
+scripts

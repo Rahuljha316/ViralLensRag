@@ -118,7 +118,48 @@ pnpm dev:web          # http://localhost:3000
 Other commands: `pnpm db:down` (stop the container), `pnpm db:destroy` (also delete the data
 volume), `pnpm demo:pdfs` (write the demo PDFs to `./demo-pdfs/`).
 
-Deployment: not deployed. The app runs locally with the command above. A demo walkthrough is
+### Run everything in Docker
+
+The whole stack can also run in containers, with no Node.js or pnpm on the host:
+
+```sh
+cp .env.example .env     # set VOYAGE_API_KEY, LLM_PROVIDER and that provider's key
+docker compose up --build
+```
+
+Then open http://localhost:3000. [docker-compose.yml](docker-compose.yml) runs PostgreSQL 17 +
+pgvector (same bootstrap script, roles and RLS as `pnpm dev`), a one-shot `migrate` job (as
+`app_owner`), the API and the worker (as `app_runtime`, started only after the migrations
+succeeded) and the Next.js app (`next build` + `next start`). Only the web app is published, on
+127.0.0.1; the API and the database have no host ports, and the database sits on an internal
+network with no outside access. Uploaded files are in the `uploads` volume, shared by the API and
+the worker; database data is in `pgdata`. Both survive restarts and `docker compose down`;
+`docker compose down -v` deletes them.
+
+Compose reads `.env` only for the variables it lists (passwords, provider keys and selection,
+models, quotas and limits); the native connection settings (`DATABASE_URL_*`, `API_HOST`,
+`STORAGE_DIR`) are replaced by container values, so the same `.env` serves both ways. Keys are
+runtime environment variables only: `.env` is excluded from the build context, and nothing secret
+is a build argument or part of an image (anyone with access to the Docker daemon can still read a
+container's environment with `docker inspect`). Database passwords must be URL-safe. The stack is
+a separate Compose project with its own volumes, so it never shares data with `pnpm dev`'s
+database; set `WEB_PORT` to use another host port. The API runs with `NODE_ENV=development`
+(non-Secure cookies), because the stack is served over plain HTTP.
+
+Offline, with every AI provider replaced by a local mock (no keys needed, nothing leaves the
+machine; answers are the best-matching sentence, cited, so they show the flow, not quality):
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.mock.yml up --build -d --wait
+node scripts/docker-smoke.mjs      # signup, login, upload, ingestion, cited answer
+docker compose -f docker-compose.yml -f docker-compose.mock.yml down -v
+```
+
+`MOCK_FAIL_PROVIDERS=gemini` with `LLM_FALLBACK_PROVIDER=openai` shows the fallback taking over.
+Use `down -v` after a mock run: chunks embedded by the mock are not searchable with real Voyage
+embeddings.
+
+Deployment: not deployed. The app runs locally with the commands above. A demo walkthrough is
 scripted in [docs/demo-script.md](docs/demo-script.md).
 
 ## Architecture
@@ -208,22 +249,24 @@ All configuration is environment variables, validated with zod at startup; error
 variable, never its value. `.env` is gitignored; [.env.example](.env.example) lists every variable
 with local-development placeholders and comments.
 
-| Variable                                                                                                                                                                                         | Used by                  | Notes                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ | ------------------------------------------------------------------ |
-| `DB_PORT`, `POSTGRES_PASSWORD`, `APP_OWNER_PASSWORD`, `APP_RUNTIME_PASSWORD`                                                                                                                     | Docker                   | Database container and its roles                                   |
-| `DATABASE_URL_OWNER` / `DATABASE_URL_RUNTIME`                                                                                                                                                    | migrations / API, worker | Owner runs DDL; the runtime role cannot bypass RLS                 |
-| `TEST_DATABASE_URL_OWNER` / `TEST_DATABASE_URL_RUNTIME`                                                                                                                                          | tests, eval              | The `rag_test` database, reset by `pnpm test`                      |
-| `VOYAGE_API_KEY`, `EMBEDDING_MODEL` (`voyage-4`), `EMBEDDING_DIMENSIONS` (1024), `EMBEDDING_BATCH_SIZE`                                                                                          | API, worker              | **Required** key                                                   |
-| `LLM_PROVIDER` (`gemini`), `LLM_FALLBACK_PROVIDER` (empty: no fallback)                                                                                                                          | API                      | Which LLM handles every operation; optional explicit fallback      |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` (`gemini-3.5-flash-lite`)                                                                                                                                       | API                      | Key required only when Gemini is selected (the default)            |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` (`gpt-4o-mini`)                                                                                                                                                 | API                      | Key required only when OpenAI is selected                          |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (`claude-opus-5-5`)                                                                                                                                       | API                      | Key required only when Anthropic Claude is selected                |
-| `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_SECONDS`                                                                                                                                                   | API                      | Per call, per provider                                             |
-| `RETRIEVAL_CANDIDATES` (50), `RETRIEVAL_TOP_K` (10), `RETRIEVAL_RRF_K` (60), `RETRIEVAL_MIN_SIMILARITY` (0.15), `CONTEXT_MAX_PASSAGE_TOKENS`, `MAX_QUESTION_CHARS`, `CHAT_RATE_LIMIT_PER_HOUR`   | API                      | Retrieval and chat                                                 |
-| `API_HOST`, `API_PORT`, `APP_ORIGINS`, `TRUST_PROXY`, `SESSION_TTL_HOURS`, `LOGIN_RATE_LIMIT_PER_15_MIN`, `SIGNUP_RATE_LIMIT_PER_HOUR`, `LOG_LEVEL`                                              | API                      | HTTP and sessions                                                  |
-| `STORAGE_DIR`, `MAX_FILE_BYTES`, `MAX_PAGES`, `MAX_DOCUMENTS_PER_USER`, `MAX_STORAGE_BYTES_PER_USER`, `UPLOAD_RATE_LIMIT_PER_HOUR`, `UPLOAD_TRANSACTION_TIMEOUT_SECONDS`, `ORPHAN_GRACE_MINUTES` | API, worker              | Storage and quotas                                                 |
-| `EXTRACT_TIMEOUT_SECONDS`, `EXTRACT_MAX_HEAP_MB`, `RECONCILE_STALE_MINUTES`, `RECONCILE_GIVE_UP_HOURS`                                                                                           | worker                   | PDF parsing limits, reconciliation                                 |
-| `API_URL`                                                                                                                                                                                        | web                      | Where the web app proxies `/api` (default `http://127.0.0.1:4000`) |
+| Variable                                                                                                                                                                                         | Used by                  | Notes                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ | ----------------------------------------------------------------------------------------------- |
+| `DB_PORT`, `POSTGRES_PASSWORD`, `APP_OWNER_PASSWORD`, `APP_RUNTIME_PASSWORD`                                                                                                                     | Docker                   | Database container and its roles                                                                |
+| `DATABASE_URL_OWNER` / `DATABASE_URL_RUNTIME`                                                                                                                                                    | migrations / API, worker | Owner runs DDL; the runtime role cannot bypass RLS                                              |
+| `TEST_DATABASE_URL_OWNER` / `TEST_DATABASE_URL_RUNTIME`                                                                                                                                          | tests, eval              | The `rag_test` database, reset by `pnpm test`                                                   |
+| `VOYAGE_API_KEY`, `EMBEDDING_MODEL` (`voyage-4`), `EMBEDDING_DIMENSIONS` (1024), `EMBEDDING_BATCH_SIZE`                                                                                          | API, worker              | **Required** key                                                                                |
+| `LLM_PROVIDER` (`gemini`), `LLM_FALLBACK_PROVIDER` (empty: no fallback)                                                                                                                          | API                      | Which LLM handles every operation; optional explicit fallback                                   |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` (`gemini-3.5-flash-lite`)                                                                                                                                       | API                      | Key required only when Gemini is selected (the default)                                         |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` (`gpt-4o-mini`)                                                                                                                                                 | API                      | Key required only when OpenAI is selected                                                       |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (`claude-opus-5-5`)                                                                                                                                       | API                      | Key required only when Anthropic Claude is selected                                             |
+| `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_SECONDS`                                                                                                                                                   | API                      | Per call, per provider                                                                          |
+| `RETRIEVAL_CANDIDATES` (50), `RETRIEVAL_TOP_K` (10), `RETRIEVAL_RRF_K` (60), `RETRIEVAL_MIN_SIMILARITY` (0.15), `CONTEXT_MAX_PASSAGE_TOKENS`, `MAX_QUESTION_CHARS`, `CHAT_RATE_LIMIT_PER_HOUR`   | API                      | Retrieval and chat                                                                              |
+| `API_HOST`, `API_PORT`, `APP_ORIGINS`, `TRUST_PROXY`, `SESSION_TTL_HOURS`, `LOGIN_RATE_LIMIT_PER_15_MIN`, `SIGNUP_RATE_LIMIT_PER_HOUR`, `LOG_LEVEL`                                              | API                      | HTTP and sessions                                                                               |
+| `STORAGE_DIR`, `MAX_FILE_BYTES`, `MAX_PAGES`, `MAX_DOCUMENTS_PER_USER`, `MAX_STORAGE_BYTES_PER_USER`, `UPLOAD_RATE_LIMIT_PER_HOUR`, `UPLOAD_TRANSACTION_TIMEOUT_SECONDS`, `ORPHAN_GRACE_MINUTES` | API, worker              | Storage and quotas                                                                              |
+| `EXTRACT_TIMEOUT_SECONDS`, `EXTRACT_MAX_HEAP_MB`, `RECONCILE_STALE_MINUTES`, `RECONCILE_GIVE_UP_HOURS`                                                                                           | worker                   | PDF parsing limits, reconciliation                                                              |
+| `VOYAGE_BASE_URL`, `GEMINI_BASE_URL`, `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` (unset)                                                                                                            | API, worker              | Optional endpoint override, for a local stand-in only (the Docker mock); never set for real use |
+| `WORKER_HEARTBEAT_FILE` (unset)                                                                                                                                                                  | worker                   | Liveness file for the Docker health check                                                       |
+| `API_URL`                                                                                                                                                                                        | web                      | Where the web app proxies `/api` (default `http://127.0.0.1:4000`)                              |
 
 ## How a PDF becomes answers
 
@@ -538,6 +581,6 @@ explicitly selected, and the live evaluation calls the fallback only with `--all
 | Source, tests, README            | Done                                                                                                                                 |
 | AI setup and a caught AI mistake | [docs/ai-setup.md](docs/ai-setup.md), full log in [docs/ai-mistakes.md](docs/ai-mistakes.md)                                         |
 | Evaluation                       | [apps/api/eval/README.md](apps/api/eval/README.md): mocked run, and a live run with Gemini; see there for what has not been run live |
-| One-command local run            | `pnpm dev`                                                                                                                           |
+| One-command local run            | `pnpm dev`, or `docker compose up --build`                                                                                           |
 | Deployed URL                     | **Not deployed**                                                                                                                     |
 | Demo video                       | **Not recorded**; the script is ready: [docs/demo-script.md](docs/demo-script.md)                                                    |

@@ -1,0 +1,52 @@
+# Offline override: every AI provider is replaced by a local mock (apps/api/scripts/mock-providers.ts),
+# so the stack can be tested without keys and without any real provider call.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.mock.yml up --build
+#
+# Provider keys from .env are replaced by placeholders here, so no real key reaches the mock or
+# any other endpoint. LLM_PROVIDER / LLM_FALLBACK_PROVIDER still apply (all three providers are
+# mocked). MOCK_FAIL_PROVIDERS=gemini makes the mock's Gemini answer HTTP 503, to see
+# LLM_FALLBACK_PROVIDER take over. Answers are mechanical (the best-matching sentence, cited);
+# they show the flow, not answer quality.
+services:
+  mock-providers:
+    image: virallens-rag-stack/api:local
+    build:
+      context: .
+      target: api
+    init: true
+    command: ['node', '--import', 'tsx', 'scripts/mock-providers.ts']
+    environment:
+      MOCK_FAIL_PROVIDERS: ${MOCK_FAIL_PROVIDERS:-}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [default]
+
+  api:
+    depends_on:
+      mock-providers:
+        condition: service_healthy
+    environment:
+      VOYAGE_API_KEY: mock-key
+      VOYAGE_BASE_URL: http://mock-providers:8080/voyage/v1
+      GEMINI_API_KEY: mock-key
+      GEMINI_BASE_URL: http://mock-providers:8080/gemini
+      OPENAI_API_KEY: mock-key
+      OPENAI_BASE_URL: http://mock-providers:8080/openai/v1
+      ANTHROPIC_API_KEY: mock-key
+      ANTHROPIC_BASE_URL: http://mock-providers:8080/anthropic
+
+  worker:
+    depends_on:
+      mock-providers:
+        condition: service_healthy
+    environment:
+      VOYAGE_API_KEY: mock-key
+      VOYAGE_BASE_URL: http://mock-providers:8080/voyage/v1

@@ -397,7 +397,7 @@ No retention, training or deletion claims about any provider appear anywhere unt
 - Native: Node ≥ 22.12, `pnpm install`, `pnpm dev` (migrations as `app_owner`, queue creation, then API, worker and web as native processes; API and worker connect as `app_runtime`).
 - `.env`: `DATABASE_URL_OWNER`, `DATABASE_URL_RUNTIME`, `VOYAGE_API_KEY`, `LLM_PROVIDER`, optional `LLM_FALLBACK_PROVIDER`, the selected providers' keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`), `EMBEDDING_MODEL`, `GEMINI_MODEL`, `OPENAI_MODEL`, `ANTHROPIC_MODEL`, `STORAGE_DIR`, quota limits.
 - Persistent state: the Postgres volume and `STORAGE_DIR`. Back up together.
-- Later Docker Compose: add `migrate`, `api`, `worker`, `web` services and an uploads volume. No code changes.
+- Full Docker Compose (`docker-compose.yml`, Step 2): `db`, one-shot `migrate`, `api`, `worker`, `web`; `pgdata` and a shared `uploads` volume; only `web` published (127.0.0.1). Small code additions: optional `*_BASE_URL` provider endpoints (offline mock override `docker-compose.mock.yml`), an opt-in worker heartbeat file for the health check, and an idle-connection error handler on the pg pool (a database restart no longer crashes the API or worker).
 
 ---
 

@@ -7,13 +7,21 @@ import { safeError, startupErrorMessage } from './logging/safeError.js';
 import { createBoss, ensureQueues } from './modules/jobs/boss.js';
 import { registerWorkers } from './modules/jobs/worker.js';
 import { createEmbeddingProvider } from './providers/embedding/index.js';
+import { overriddenEndpoints } from './providers/llm/index.js';
+import { startHeartbeat } from './heartbeat.js';
 import { LocalDiskStorage } from './storage/LocalDiskStorage.js';
 
 async function main(): Promise<void> {
   loadDotenv();
   const env = parseEnv(workerEnvSchema);
   const logger = createLogger(env.LOG_LEVEL);
-  const pool = createPool(env.DATABASE_URL_RUNTIME, { applicationName: 'rag-worker' });
+  const pool = createPool(env.DATABASE_URL_RUNTIME, {
+    applicationName: 'rag-worker',
+    // Safe metadata only (class, code), never the driver's message.
+    onIdleError: (err) => {
+      logger.warn({ err: safeError(err) }, 'idle database connection lost');
+    },
+  });
 
   // Same guard as the API (PLAN.md §6).
   await assertRuntimeRoleSafe(pool);
@@ -42,10 +50,16 @@ async function main(): Promise<void> {
       giveUpAfterMs: env.RECONCILE_GIVE_UP_HOURS * 60 * 60 * 1000,
     },
   });
-  logger.info('worker started');
+  // Names only: a provider endpoint overridden by a *_BASE_URL setting (a local stand-in).
+  logger.info({ endpointOverrides: overriddenEndpoints(env) }, 'worker started');
+  // Opt-in liveness file for a container health check (Docker sets WORKER_HEARTBEAT_FILE).
+  const heartbeat = env.WORKER_HEARTBEAT_FILE
+    ? startHeartbeat(env.WORKER_HEARTBEAT_FILE, logger)
+    : null;
 
   const shutdown = (signal: string): void => {
     logger.info({ signal }, 'worker shutting down');
+    heartbeat?.stop();
     void boss
       .stop({ graceful: true, timeout: 30_000 })
       .then(() => pool.end())

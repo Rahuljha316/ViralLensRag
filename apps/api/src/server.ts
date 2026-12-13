@@ -9,7 +9,7 @@ import { safeError, startupErrorMessage } from './logging/safeError.js';
 import { purgeExpiredSessions } from './modules/auth/repository.js';
 import { JobSender, createBoss, ensureQueues } from './modules/jobs/boss.js';
 import { createEmbeddingProvider } from './providers/embedding/index.js';
-import { createLlmProvider, llmSelection } from './providers/llm/index.js';
+import { createLlmProvider, llmSelection, overriddenEndpoints } from './providers/llm/index.js';
 import { LocalDiskStorage } from './storage/LocalDiskStorage.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
@@ -26,10 +26,18 @@ async function main(): Promise<void> {
     {
       llmPrimary: { provider: llm.provider, model: llm.model },
       llmFallback: llm.fallback,
+      // Names only: a provider endpoint overridden by a *_BASE_URL setting (a local stand-in).
+      endpointOverrides: overriddenEndpoints(chatEnv),
     },
     'llm providers configured',
   );
-  const pool = createPool(env.DATABASE_URL_RUNTIME, { applicationName: 'rag-api' });
+  const pool = createPool(env.DATABASE_URL_RUNTIME, {
+    applicationName: 'rag-api',
+    // Safe metadata only (class, code), never the driver's message.
+    onIdleError: (err) => {
+      logger.warn({ err: safeError(err) }, 'idle database connection lost');
+    },
+  });
 
   // Refuse to start as a role that could bypass RLS or owns anything (PLAN.md §6).
   await assertRuntimeRoleSafe(pool);

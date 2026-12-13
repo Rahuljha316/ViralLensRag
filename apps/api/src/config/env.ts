@@ -22,6 +22,13 @@ const postgresUrl = z.url({
 
 const positiveInt = z.coerce.number().int().positive();
 
+/**
+ * Optional provider endpoint override (`*_BASE_URL`). Unset in normal use: each client then uses
+ * the provider's public endpoint. Set only to point a provider at a local stand-in, as the Docker
+ * mock-provider override does, so tests never reach a real provider.
+ */
+const providerBaseUrl = z.url({ protocol: /^https?$/, error: 'must be an http(s) URL' }).optional();
+
 const logLevel = z
   .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
   .default('info');
@@ -82,6 +89,9 @@ const llmFields = {
   OPENAI_MODEL: z.string().min(1).default(DEFAULT_OPENAI_MODEL),
   ANTHROPIC_API_KEY: z.string().min(1).optional(),
   ANTHROPIC_MODEL: z.string().min(1).default(DEFAULT_ANTHROPIC_MODEL),
+  GEMINI_BASE_URL: providerBaseUrl,
+  OPENAI_BASE_URL: providerBaseUrl,
+  ANTHROPIC_BASE_URL: providerBaseUrl,
 };
 
 /**
@@ -233,6 +243,7 @@ export const httpEnvSchema = z
 const ingestionFields = {
   EMBEDDING_PROVIDER: z.enum(['voyage']).default('voyage'),
   VOYAGE_API_KEY: z.string().min(1),
+  VOYAGE_BASE_URL: providerBaseUrl,
   EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
   /** Fixed by the chunks.embedding column type, vector(1024). */
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
@@ -264,6 +275,8 @@ export const workerEnvSchema = z
     RECONCILE_STALE_MINUTES: z.coerce.number().int().min(20).max(1440).default(30),
     /** A version still not processed this long after upload is failed (processing_failed). */
     RECONCILE_GIVE_UP_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+    /** Optional liveness file for a container health check (heartbeat.ts); unset natively. */
+    WORKER_HEARTBEAT_FILE: z.string().min(1).optional(),
   })
   .superRefine(checkUploadTiming);
 
@@ -278,6 +291,7 @@ export const workerEnvSchema = z
 export const chatEnvFields = z.object({
   EMBEDDING_PROVIDER: z.enum(['voyage']).default('voyage'),
   VOYAGE_API_KEY: z.string().min(1),
+  VOYAGE_BASE_URL: providerBaseUrl,
   EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
   /**
