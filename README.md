@@ -20,6 +20,25 @@ Checks: `pnpm test` (needs the database: `pnpm db:reset:test` once), `pnpm lint`
 `pnpm typecheck`, `pnpm format:check`. The test suite never calls a real provider and needs no
 API keys.
 
+## Replacing and deleting documents
+
+- **Replace** (`POST /api/documents/:id/versions`): the current version stays searchable until the
+  new one is fully processed; then one transaction makes the new version the only searchable one,
+  deletes the old version's chunks, embeddings and blocks, queues its file for deletion, and
+  withdraws (redacts) every answer that cited it. A failed replacement changes nothing.
+- **Delete** (`DELETE /api/documents/:id`): one transaction removes the document, every version,
+  chunk, embedding and block, withdraws every answer that cited it, and queues its files for
+  deletion. The deletion notice does not repeat the document's title.
+- **Your questions are kept**, unless a question quotes the removed text (a run of 8 or more
+  consecutive words): then it is replaced by a notice too. Conversation titles and "not found"
+  items are checked the same way. For a replacement, only text the new version no longer contains
+  counts as removed. Shorter quotes are not detected.
+- An answer being generated while its source is replaced or deleted is saved already withdrawn.
+- Every 10 minutes the worker reconciles: versions stuck in processing are retried (and failed
+  after `RECONCILE_GIVE_UP_HOURS`), and any chunks left on a version that is no longer current are
+  removed. An hourly sweep deletes files no version references.
+- Database backups keep deleted data until they rotate out.
+
 ## LLM providers and data use
 
 | Role                                     | Provider          | Variables                           | Required |

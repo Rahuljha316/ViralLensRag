@@ -48,11 +48,20 @@ describe('maint_referenced_storage_keys', () => {
       WHERE a.attrelid = 'public.document_versions'::regclass AND a.attnum > 0 AND NOT a.attisdropped
       ORDER BY a.attname`);
     const readable = rows.filter((r) => r.ok).map((r) => r.column_name);
-    expect(readable).toEqual(['id', 'status', 'storage_key', 'updated_at', 'user_id']);
-    const other = await pool.query<{ ok: boolean }>(
-      "SELECT has_table_privilege('app_maint', 'public.chunks', 'SELECT') AS ok",
+    expect(readable).toEqual([
+      'document_id',
+      'id',
+      'status',
+      'storage_key',
+      'updated_at',
+      'user_id',
+    ]);
+    // Column grants only (M6 adds chunks (user_id, version_id)); never the table or its content.
+    const other = await pool.query<{ whole: boolean; content: boolean }>(
+      `SELECT has_table_privilege('app_maint', 'public.chunks', 'SELECT') AS whole,
+              has_column_privilege('app_maint', 'public.chunks', 'content', 'SELECT') AS content`,
     );
-    expect(other.rows[0]?.ok).toBe(false);
+    expect(other.rows[0]).toEqual({ whole: false, content: false });
   });
 });
 

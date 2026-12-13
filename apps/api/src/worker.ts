@@ -37,6 +37,10 @@ async function main(): Promise<void> {
       extractTimeoutMs: env.EXTRACT_TIMEOUT_SECONDS * 1000,
       extractMaxHeapMb: env.EXTRACT_MAX_HEAP_MB,
     },
+    reconcile: {
+      staleAfterMs: env.RECONCILE_STALE_MINUTES * 60 * 1000,
+      giveUpAfterMs: env.RECONCILE_GIVE_UP_HOURS * 60 * 60 * 1000,
+    },
   });
   logger.info('worker started');
 

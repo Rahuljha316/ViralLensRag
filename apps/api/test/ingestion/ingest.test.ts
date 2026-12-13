@@ -728,6 +728,7 @@ describe('through pg-boss', () => {
         orphanGraceMs: 3600_000,
         embedder,
         ingestLimits: LIMITS,
+        reconcile: { staleAfterMs: 30 * 60_000, giveUpAfterMs: 24 * 3600_000 },
       });
       const userId = await createUser(pool);
       const s = await upload(userId, await readFixture('mixed.pdf'));
@@ -816,6 +817,7 @@ describe('persisted job failures (pg-boss output)', () => {
         embedQuery: (t, o) => embedder.embedQuery(t, o),
       },
       ingestLimits: LIMITS,
+      reconcile: { staleAfterMs: 30 * 60_000, giveUpAfterMs: 24 * 3600_000 },
     });
   });
   afterAll(() => workerBoss.stop({ graceful: false }));

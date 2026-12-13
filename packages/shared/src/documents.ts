@@ -59,6 +59,13 @@ export const uploadResponseSchema = z.object({
   version: documentVersionSchema,
 });
 
+/** DELETE /api/documents/:id (M6): how many messages were redacted. */
+export const deleteDocumentResponseSchema = z.object({
+  redactedAnswers: z.number().int().min(0),
+  redactedQuestions: z.number().int().min(0),
+});
+
+export type DeleteDocumentResponse = z.infer<typeof deleteDocumentResponseSchema>;
 export type DocumentVersion = z.infer<typeof documentVersionSchema>;
 export type DocumentSummary = z.infer<typeof documentSummarySchema>;
 export type StorageUsage = z.infer<typeof storageUsageSchema>;

@@ -1,4 +1,9 @@
-import { uploadFieldsSchema, type DocumentListResponse, type UploadResponse } from '@app/shared';
+import {
+  uploadFieldsSchema,
+  type DeleteDocumentResponse,
+  type DocumentListResponse,
+  type UploadResponse,
+} from '@app/shared';
 import {
   Router,
   type NextFunction,
@@ -18,6 +23,7 @@ import { newStorageKey } from '../../storage/keys.js';
 import type { StorageAdapter } from '../../storage/StorageAdapter.js';
 import { getAuth, requireAuth } from '../auth/middleware.js';
 import type { JobSender } from '../jobs/boss.js';
+import { deleteDocument } from './deletion.js';
 import {
   cancelPendingVersions,
   documentExists,
@@ -390,6 +396,31 @@ export function documentsRouter({
       await upload(req, res, id.data);
     },
   );
+
+  /**
+   * Deletion (M6, PLAN.md §11): one transaction removes the document, every version, chunk,
+   * embedding and block, redacts dependent answers (and questions quoting the document), and
+   * queues its files for deletion. Someone else's document, or a malformed id, is 404.
+   */
+  router.delete('/:documentId', auth, async (req: Request, res: Response) => {
+    const id = documentIdSchema.safeParse(req.params.documentId);
+    if (!id.success) throw new HttpError(404, 'not_found', 'Not found.');
+    const result = await getAuth(req).withUser((tx) => deleteDocument(tx, jobs, id.data));
+    if (!result) throw new HttpError(404, 'not_found', 'Not found.');
+    logger.info(
+      {
+        redactedAnswers: result.redactedAnswers,
+        redactedQuestions: result.redactedQuestions,
+        filesQueued: result.filesQueued,
+      },
+      'document deleted',
+    );
+    const body: DeleteDocumentResponse = {
+      redactedAnswers: result.redactedAnswers,
+      redactedQuestions: result.redactedQuestions,
+    };
+    res.status(200).json(body);
+  });
 
   // Errors raised before the body was read leave it unread: close instead of draining.
   router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {

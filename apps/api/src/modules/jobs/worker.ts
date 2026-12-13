@@ -7,7 +7,8 @@ import { handleIngest, handleIngestDead, type IngestLimits } from '../ingestion/
 import { JobSender } from './boss.js';
 import { persistSafely } from './failures.js';
 import { handleDeleteFile, handleDeleteFileDead, runOrphanSweep } from './handlers.js';
-import { ORPHAN_SWEEP_CRON, QUEUE } from './queues.js';
+import { ORPHAN_SWEEP_CRON, QUEUE, RECONCILE_CRON } from './queues.js';
+import { runReconcile } from './reconcile.js';
 
 export interface WorkerDeps {
   boss: PgBoss;
@@ -17,9 +18,11 @@ export interface WorkerDeps {
   orphanGraceMs: number;
   embedder: EmbeddingProvider;
   ingestLimits: IngestLimits;
+  /** Reconciliation thresholds (M6). */
+  reconcile: { staleAfterMs: number; giveUpAfterMs: number };
 }
 
-/** Registers every job handler and the orphan-sweep schedule. */
+/** Registers every job handler and the orphan-sweep and reconcile schedules. */
 export async function registerWorkers(deps: WorkerDeps): Promise<void> {
   const { boss, storage, logger } = deps;
   const jobs = new JobSender(boss);
@@ -78,5 +81,13 @@ export async function registerWorkers(deps: WorkerDeps): Promise<void> {
     }),
   );
 
+  await boss.work(
+    QUEUE.reconcile,
+    persistSafely(async () => {
+      await runReconcile({ pool: deps.pool, jobs, logger, ...deps.reconcile });
+    }),
+  );
+
   await boss.schedule(QUEUE.orphanSweep, ORPHAN_SWEEP_CRON);
+  await boss.schedule(QUEUE.reconcile, RECONCILE_CRON);
 }

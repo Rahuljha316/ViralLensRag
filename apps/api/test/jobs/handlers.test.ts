@@ -165,6 +165,7 @@ describe('through pg-boss (worker registration)', () => {
         extractTimeoutMs: 30_000,
         extractMaxHeapMb: 256,
       },
+      reconcile: { staleAfterMs: 30 * 60_000, giveUpAfterMs: 24 * 3600_000 },
     });
   });
   afterAll(() => boss.stop({ graceful: false }));
@@ -235,6 +236,7 @@ describe('persisted job failures (delete-file)', () => {
         extractTimeoutMs: 30_000,
         extractMaxHeapMb: 256,
       },
+      reconcile: { staleAfterMs: 30 * 60_000, giveUpAfterMs: 24 * 3600_000 },
     });
   });
   afterAll(() => boss.stop({ graceful: false }));

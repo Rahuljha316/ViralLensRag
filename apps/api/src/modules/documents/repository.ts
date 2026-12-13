@@ -26,6 +26,30 @@ export async function lockUserUploads(tx: UserTx): Promise<void> {
   );
 }
 
+/** Advisory-lock namespace for a user's searchable sources (M6). */
+const SOURCES_LOCK_NAMESPACE = 72_002;
+
+/**
+ * Per-user lock between changes to what is searchable and the saving of answers (M6):
+ * activation, deletion and reconciliation take it `exclusive`; saving an exchange takes it
+ * `shared` (saves do not block one another). It does two things:
+ *
+ * - no deadlock: a save locks its conversation row and then the documents it used; a deletion or
+ *   activation locks a document and then updates messages and conversation titles. Without a
+ *   common first lock, each could hold what the other waits for.
+ * - no missed question: while a deletion or activation scans the user's questions for quotes of
+ *   removed content, no exchange is saved, so none commits between the scan and the commit.
+ *
+ * It is always taken before any conversation or document row lock in the same transaction.
+ */
+export async function lockUserSources(tx: UserTx, mode: 'shared' | 'exclusive'): Promise<void> {
+  const fn = mode === 'shared' ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock';
+  await tx.client.query(`SELECT pg_catalog.${fn}($1::int4, pg_catalog.hashtext($2))`, [
+    SOURCES_LOCK_NAMESPACE,
+    tx.userId,
+  ]);
+}
+
 export async function documentExists(tx: UserTx, documentId: string): Promise<boolean> {
   const { rows } = await tx.client.query(
     'SELECT 1 FROM public.documents WHERE id = $1 AND user_id = $2',

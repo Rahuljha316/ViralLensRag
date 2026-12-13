@@ -3,19 +3,25 @@
 import {
   INGEST_ERROR_CODES,
   INGEST_ERROR_MESSAGES,
+  deleteDocumentResponseSchema,
   documentListResponseSchema,
   skippedPagesWarning,
   uploadResponseSchema,
   type DocumentSummary,
   type IngestErrorCode,
 } from '@app/shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { apiFetch, errorMessage } from '../../lib/api';
 
 /**
- * Document list and upload (M2/M3 API): what is searchable, what is still processing, and why a
- * version failed. Replacement and deletion are M6.
+ * Document list, upload, replacement and deletion (M2/M3/M6 API): what is searchable, what is
+ * still processing, and why a version failed.
+ *
+ * - Replace uploads a new version of a document. The current version stays searchable until the
+ *   new one is ready; then answers that cited the old version are withdrawn.
+ * - Delete removes the document, every version, its file and everything derived from it, and
+ *   withdraws the answers that cited it. It asks for confirmation first.
  */
 
 const STATUS_TEXT: Record<string, string> = {
@@ -37,10 +43,65 @@ function formatBytes(n: number): string {
   return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`;
 }
 
+/** After a deletion or replacement, document lists and conversations may have changed. */
+async function refreshAfterChange(queryClient: QueryClient): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['documents'] }),
+    queryClient.invalidateQueries({ queryKey: ['conversations'] }),
+    queryClient.invalidateQueries({ queryKey: ['conversation'] }),
+  ]);
+}
+
 function DocumentRow({ doc }: { doc: DocumentSummary }): ReactNode {
+  const queryClient = useQueryClient();
+  const replaceRef = useRef<HTMLInputElement | null>(null);
+  const [busy, setBusy] = useState<'replacing' | 'deleting' | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const latest = doc.latestVersion;
   const current = doc.currentVersion;
   const skipped = current ? skippedPagesWarning(current.skippedPages) : null;
+
+  async function onReplace(file: File | undefined): Promise<void> {
+    if (!file) return;
+    setError(null);
+    setBusy('replacing');
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      await apiFetch(
+        `/api/documents/${encodeURIComponent(doc.id)}/versions`,
+        uploadResponseSchema,
+        {
+          method: 'POST',
+          body: form,
+        },
+      );
+      await refreshAfterChange(queryClient);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      if (replaceRef.current) replaceRef.current.value = '';
+      setBusy(null);
+    }
+  }
+
+  async function onDelete(): Promise<void> {
+    setError(null);
+    setBusy('deleting');
+    try {
+      await apiFetch(`/api/documents/${encodeURIComponent(doc.id)}`, deleteDocumentResponseSchema, {
+        method: 'DELETE',
+      });
+      await refreshAfterChange(queryClient);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(null);
+    } finally {
+      setConfirming(false);
+    }
+  }
+
   return (
     <li className="rounded-md border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -58,6 +119,67 @@ function DocumentRow({ doc }: { doc: DocumentSummary }): ReactNode {
         <p className="mt-1 text-sm text-rose-700">{failureText(latest.errorCode)}</p>
       )}
       {skipped && <p className="mt-1 text-sm text-amber-800">{skipped}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+        <input
+          ref={replaceRef}
+          type="file"
+          accept="application/pdf,.pdf"
+          className="hidden"
+          aria-label={`New version of ${doc.title}`}
+          onChange={(e) => void onReplace(e.target.files?.[0])}
+        />
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={() => replaceRef.current?.click()}
+          className="rounded-md border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:text-slate-400"
+        >
+          {busy === 'replacing' ? 'Uploading…' : 'Replace'}
+        </button>
+        {!confirming ? (
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => {
+              setConfirming(true);
+            }}
+            className="rounded-md border border-rose-300 px-2 py-1 text-rose-700 hover:bg-rose-50 disabled:text-slate-400"
+          >
+            {busy === 'deleting' ? 'Deleting…' : 'Delete'}
+          </button>
+        ) : (
+          <span
+            role="group"
+            aria-label="Confirm deletion"
+            className="flex flex-wrap items-center gap-2"
+          >
+            <span className="text-slate-700">
+              Delete this document and every version? Answers that cited it will be withdrawn.
+            </span>
+            <button
+              type="button"
+              onClick={() => void onDelete()}
+              className="rounded-md bg-rose-600 px-2 py-1 font-medium text-white hover:bg-rose-700"
+            >
+              Delete permanently
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirming(false);
+              }}
+              className="rounded-md border border-slate-300 px-2 py-1 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+          </span>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="mt-1 text-sm text-rose-700">
+          {error}
+        </p>
+      )}
     </li>
   );
 }

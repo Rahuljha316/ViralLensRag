@@ -166,7 +166,10 @@ const ingestionFields = {
   EXTRACT_MAX_HEAP_MB: z.coerce.number().int().min(128).max(8192).default(1024),
 };
 
-/** Settings for the worker process (M2: delete-file and orphan sweep; M3: ingestion). */
+/**
+ * Settings for the worker process (M2: delete-file and orphan sweep; M3: ingestion;
+ * M6: reconciliation).
+ */
 export const workerEnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -175,6 +178,13 @@ export const workerEnvSchema = z
     STORAGE_DIR: storageDir,
     ...uploadTimingFields,
     ...ingestionFields,
+    /**
+     * A queued/processing version untouched this long is re-sent to ingest. Longer than an
+     * ingest job's 15-minute expiry, so a job that is merely slow is not duplicated.
+     */
+    RECONCILE_STALE_MINUTES: z.coerce.number().int().min(20).max(1440).default(30),
+    /** A version still not processed this long after upload is failed (processing_failed). */
+    RECONCILE_GIVE_UP_HOURS: z.coerce.number().int().min(1).max(720).default(24),
   })
   .superRefine(checkUploadTiming);
 

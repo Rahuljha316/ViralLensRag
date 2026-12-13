@@ -1,7 +1,14 @@
 import type { Citation, ConversationSummary, Message, MessageOutcome } from '@app/shared';
 import type { UserTx } from '../../db/withUser.js';
 import type { HistoryTurn } from '../../providers/llm/types.js';
-import { redactionNotice, type RedactionReason } from '../documents/redaction.js';
+import {
+  QuoteMatcher,
+  REDACTED_CONVERSATION_TITLE,
+  questionRedactionNotice,
+  redactionNotice,
+  type RedactionReason,
+} from '../documents/redaction.js';
+import { lockUserSources } from '../documents/repository.js';
 import type { MappedCitation } from './citations.js';
 
 /**
@@ -72,17 +79,19 @@ export async function listConversations(tx: UserTx): Promise<ConversationSummary
 /**
  * The last `HISTORY_TURNS` exchanges, oldest first. A question is always kept (it is the user's
  * own text); its answer is included only if it was a shown answer, so redacted, failed and
- * not-found answers never reach the model (PLAN.md §11). Exchanges whose answer was redacted are
- * skipped entirely: they are no longer part of the visible conversation's substance.
+ * not-found answers never reach the model (PLAN.md §11). Exchanges whose answer or question was
+ * redacted are skipped entirely: they are no longer part of the visible conversation's substance,
+ * and a redacted question's notice is not something the user asked.
  */
 export async function loadHistory(tx: UserTx, conversationId: string): Promise<HistoryTurn[]> {
   const { rows } = await tx.client.query<{
     role: 'user' | 'assistant';
     content: string;
     outcome: MessageOutcome | null;
+    redaction_reason: string | null;
   }>(
-    `SELECT role, content, outcome FROM (
-       SELECT role, content, outcome, created_at, id,
+    `SELECT role, content, outcome, redaction_reason FROM (
+       SELECT role, content, outcome, redaction_reason, created_at, id,
               CASE role WHEN 'user' THEN 0 ELSE 1 END AS role_order
          FROM public.messages
         WHERE conversation_id = $1 AND user_id = $2
@@ -94,14 +103,16 @@ export async function loadHistory(tx: UserTx, conversationId: string): Promise<H
   );
   const turns: HistoryTurn[] = [];
   let pending: string | null = null;
+  let pendingRedacted = false;
   for (const r of rows) {
     if (r.role === 'user') {
-      if (pending !== null) turns.push({ question: pending, answer: null });
+      if (pending !== null && !pendingRedacted) turns.push({ question: pending, answer: null });
       pending = r.content;
+      pendingRedacted = r.redaction_reason !== null;
       continue;
     }
     if (pending === null) continue;
-    if (r.outcome !== 'redacted') {
+    if (r.outcome !== 'redacted' && !pendingRedacted) {
       const shown = r.outcome !== null && VISIBLE_OUTCOMES.includes(r.outcome);
       turns.push({
         question: cut(pending, HISTORY_TEXT_CHARS),
@@ -155,17 +166,15 @@ export type StaleCheck = { stale: false } | { stale: true; reason: RedactionReas
 export async function checkCitationsCurrent(
   tx: UserTx,
   citations: readonly MappedCitation[],
+  locked?: ReadonlyMap<string, string | null>,
 ): Promise<StaleCheck> {
   if (citations.length === 0) return { stale: false };
-  const docIds = [...new Set(citations.map((c) => c.documentId))].sort();
-  const { rows } = await tx.client.query<{ id: string; current_version_id: string | null }>(
-    `SELECT id, current_version_id FROM public.documents
-      WHERE user_id = $1 AND id = ANY ($2::uuid[])
-      ORDER BY id
-      FOR SHARE`,
-    [tx.userId, docIds],
-  );
-  const current = new Map(rows.map((r) => [r.id, r.current_version_id]));
+  const current =
+    locked ??
+    (await lockCurrentVersions(
+      tx,
+      citations.map((c) => c.documentId),
+    ));
   for (const c of citations) {
     if (!current.has(c.documentId)) {
       return { stale: true, reason: 'source_deleted', title: c.documentTitle };
@@ -186,6 +195,75 @@ export async function checkCitationsCurrent(
   return { stale: false };
 }
 
+/**
+ * Locks the given documents FOR SHARE (in id order, so concurrent savers never deadlock) and
+ * returns each one's current version. A document that is gone is absent from the map.
+ */
+export async function lockCurrentVersions(
+  tx: UserTx,
+  documentIds: readonly string[],
+): Promise<Map<string, string | null>> {
+  const ids = [...new Set(documentIds)].sort();
+  if (ids.length === 0) return new Map();
+  const { rows } = await tx.client.query<{ id: string; current_version_id: string | null }>(
+    `SELECT id, current_version_id FROM public.documents
+      WHERE user_id = $1 AND id = ANY ($2::uuid[])
+      ORDER BY id
+      FOR SHARE`,
+    [tx.userId, ids],
+  );
+  return new Map(rows.map((r) => [r.id, r.current_version_id]));
+}
+
+/** Text of a passage the answer was generated from (in memory only; never stored). */
+export interface SourceText {
+  documentId: string;
+  versionId: string;
+  text: string;
+}
+
+/**
+ * Save-time quote check (M6): an exchange generated from passages whose document was deleted, or
+ * replaced, while it was being answered is saved AFTER that deletion or activation scanned the
+ * user's questions, so it is checked here instead, against the passages it was given. Returns
+ * the reason to redact the question (and drop missing items) with, or null when nothing quotes
+ * text that is no longer in a current version.
+ */
+async function quotesRemovedSource(
+  tx: UserTx,
+  texts: { question: string; missing: readonly string[] },
+  sources: readonly SourceText[],
+  current: ReadonlyMap<string, string | null>,
+): Promise<{ question: RedactionReason | null; missing: boolean }> {
+  const none = { question: null, missing: false };
+  const gone = sources.filter((s) => current.get(s.documentId) !== s.versionId);
+  if (gone.length === 0) return none;
+  const deleted = (s: SourceText): boolean => !current.has(s.documentId);
+
+  const check = async (key: string, text: string): Promise<RedactionReason | null> => {
+    for (const reason of ['source_deleted', 'source_replaced'] as const) {
+      const group = gone.filter((s) => deleted(s) === (reason === 'source_deleted'));
+      const matcher = new QuoteMatcher([[key, text]]);
+      for (const s of group) matcher.scan(s.text);
+      if (matcher.matches().size === 0) continue;
+      if (reason === 'source_deleted') return reason;
+      // Replaced: text the current versions still contain has not been removed.
+      const versionIds = [...new Set(group.flatMap((s) => current.get(s.documentId) ?? []))];
+      const { rows } = await tx.client.query<{ content: string }>(
+        `SELECT content FROM public.chunks
+          WHERE user_id = $1 AND version_id = ANY ($2::uuid[])`,
+        [tx.userId, versionIds],
+      );
+      if (matcher.matches(matcher.shinglesIn(rows.map((r) => r.content))).size > 0) return reason;
+    }
+    return null;
+  };
+  return {
+    question: await check('q', texts.question),
+    missing: texts.missing.length > 0 && (await check('m', texts.missing.join('\n'))) !== null,
+  };
+}
+
 export interface SavedExchange {
   conversation: ConversationSummary;
   question: Message;
@@ -202,34 +280,55 @@ export function titleFromQuestion(question: string): string {
 /**
  * Saves the question and its answer together, in one transaction (PLAN.md §12 step 9): a
  * conversation never holds a question without its answer. With `conversationId` null a new
- * conversation is created. The conversation row is locked first, so concurrent questions in one
- * conversation are saved one exchange at a time and each exchange stays contiguous. Returns null
- * when the conversation no longer exists.
+ * conversation is created. The user's sources lock is taken first (shared, M6): a deletion or
+ * activation redacting answers and questions runs entirely before or entirely after this save.
+ * Then the conversation row is locked, so concurrent questions in one conversation are saved one
+ * exchange at a time and each exchange stays contiguous. Returns null when the conversation no
+ * longer exists.
  */
 export async function saveExchange(
   tx: UserTx,
   conversationId: string | null,
   question: string,
   draft: AnswerDraft,
+  /** The passages the answer was generated from, for the save-time quote check. */
+  sources: readonly SourceText[] = [],
 ): Promise<SavedExchange | null> {
   const { client, userId } = tx;
-  let convId: string;
-  if (conversationId === null) {
-    const created = await client.query<{ id: string }>(
-      `INSERT INTO public.conversations (user_id, title) VALUES ($1, $2) RETURNING id`,
-      [userId, titleFromQuestion(question)],
-    );
-    convId = (created.rows[0] as { id: string }).id;
-  } else {
+  // Lock order: sources lock, conversation row, document rows.
+  await lockUserSources(tx, 'shared');
+  if (conversationId !== null) {
     const locked = await client.query(
       `SELECT id FROM public.conversations WHERE id = $1 AND user_id = $2 FOR UPDATE`,
       [conversationId, userId],
     );
     if (locked.rowCount === 0) return null;
+  }
+
+  const current = await lockCurrentVersions(tx, [
+    ...draft.citations.map((c) => c.documentId),
+    ...sources.map((s) => s.documentId),
+  ]);
+  const stale = await checkCitationsCurrent(tx, draft.citations, current);
+  const quoted = await quotesRemovedSource(
+    tx,
+    { question, missing: draft.missing },
+    sources,
+    current,
+  );
+  const storedQuestion = quoted.question ? questionRedactionNotice(quoted.question) : question;
+
+  let convId: string;
+  if (conversationId === null) {
+    const created = await client.query<{ id: string }>(
+      `INSERT INTO public.conversations (user_id, title) VALUES ($1, $2) RETURNING id`,
+      [userId, quoted.question ? REDACTED_CONVERSATION_TITLE : titleFromQuestion(question)],
+    );
+    convId = (created.rows[0] as { id: string }).id;
+  } else {
     convId = conversationId;
   }
 
-  const stale = await checkCitationsCurrent(tx, draft.citations);
   const final = stale.stale
     ? {
         outcome: 'redacted' as const,
@@ -240,14 +339,15 @@ export async function saveExchange(
         citations: [] as MappedCitation[],
         retrievalMeta: null,
       }
-    : { ...draft, redactionReason: null };
+    : { ...draft, missing: quoted.missing ? [] : draft.missing, redactionReason: null };
 
   // clock_timestamp(), not now(): both rows are in one transaction, and the question must sort
   // before its answer.
   const q = await client.query<{ id: string; created_at: Date }>(
-    `INSERT INTO public.messages (conversation_id, user_id, role, content, created_at)
-     VALUES ($1, $2, 'user', $3, clock_timestamp()) RETURNING id, created_at`,
-    [convId, userId, question],
+    `INSERT INTO public.messages
+       (conversation_id, user_id, role, content, redaction_reason, created_at)
+     VALUES ($1, $2, 'user', $3, $4, clock_timestamp()) RETURNING id, created_at`,
+    [convId, userId, storedQuestion, quoted.question],
   );
   const a = await client.query<{ id: string; created_at: Date }>(
     `INSERT INTO public.messages
@@ -315,9 +415,9 @@ export async function saveExchange(
     question: {
       id: qRow.id,
       role: 'user',
-      content: question,
+      content: storedQuestion,
       outcome: null,
-      redactionReason: null,
+      redactionReason: quoted.question,
       missingInfo: [],
       removedClaimsCount: 0,
       citations: [],

@@ -1,6 +1,7 @@
 import type { IngestErrorCode } from '@app/shared';
 import type { UserTx } from '../../db/withUser.js';
-import { redactMessagesCitingVersions } from '../documents/redaction.js';
+import { redactMessagesCitingVersions, redactQuotes } from '../documents/redaction.js';
+import { lockUserSources } from '../documents/repository.js';
 import type { JobSender } from '../jobs/boss.js';
 import type { ChunkDraft } from './text/chunker.js';
 
@@ -100,7 +101,13 @@ export interface ActivationInput {
 }
 
 export type ActivationResult =
-  | { activated: true; chunkCount: number; supersededVersionId: string | null; redacted: number }
+  | {
+      activated: true;
+      chunkCount: number;
+      supersededVersionId: string | null;
+      redacted: number;
+      redactedQuestions: number;
+    }
   | { activated: false; reason: 'document_gone' | 'version_not_processing' };
 
 /** Rows per INSERT statement; keeps each statement's parameter payload moderate. */
@@ -108,11 +115,14 @@ const INSERT_BATCH = 200;
 
 /**
  * Activation (PLAN.md §11), one transaction:
- * 1. lock the document, then the version; stop if the document is gone or the version is no
- *    longer `processing` (cancelled by a newer upload, or activated by a duplicate job);
+ * 1. lock the user's sources (exclusive: no exchange is saved meanwhile), the document, then the
+ *    version; stop if the document is gone or the version is no longer `processing` (cancelled
+ *    by a newer upload, deleted, or activated by a duplicate job);
  * 2. insert chunks and blocks (after clearing any rows for this version, so a version can never
  *    hold two copies); set the version `ready` with its page count and skipped pages;
- * 3. redact messages citing the old current version and delete their citations;
+ * 3. redact messages citing the old current version and delete their citations; redact
+ *    questions (and conversation titles, missing items) quoting text the old version had and the
+ *    new one no longer has (M6);
  * 4. delete the old version's chunks and blocks;
  * 5. mark the old version `superseded`, releasing its storage key;
  * 6. point `current_version_id` at the new version;
@@ -128,6 +138,7 @@ export async function activateVersion(
   if (input.vectors.length !== input.chunks.length) throw new Error('one vector per chunk');
   const { client, userId } = tx;
 
+  await lockUserSources(tx, 'exclusive');
   const doc = await client.query<{ current_version_id: string | null; title: string }>(
     `SELECT current_version_id, title FROM public.documents
       WHERE id = $1 AND user_id = $2 FOR UPDATE`,
@@ -202,9 +213,17 @@ export async function activateVersion(
 
   const oldId = document.current_version_id;
   let redacted = 0;
+  let redactedQuestions = 0;
   let oldKey: string | null = null;
   if (oldId && oldId !== input.versionId) {
     redacted = await redactMessagesCitingVersions(tx, [oldId], 'source_replaced', document.title);
+    const quotes = await redactQuotes(
+      tx,
+      [oldId],
+      'source_replaced',
+      input.chunks.map((c) => c.content),
+    );
+    redactedQuestions = quotes.questions;
     await client.query('DELETE FROM public.chunks WHERE version_id = $1 AND user_id = $2', [
       oldId,
       userId,
@@ -234,5 +253,6 @@ export async function activateVersion(
     chunkCount: input.chunks.length,
     supersededVersionId: oldId && oldId !== input.versionId ? oldId : null,
     redacted,
+    redactedQuestions,
   };
 }

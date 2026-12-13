@@ -11,8 +11,23 @@ import { CitationList } from './CitationList';
  * - not_found: the fixed message, what was asked, and a note if a draft was discarded;
  * - error: the fixed message;
  * - redacted: why the answer was withdrawn; the question stays above.
+ *
+ * A question is shown as asked, unless it quoted text from a deleted document (or text a
+ * replacement removed): then only the notice that replaced it is shown (M6).
  */
 export function UserMessageView({ message }: { message: Message }): ReactNode {
+  if (message.redactionReason !== null) {
+    return (
+      <div className="flex justify-end">
+        <p
+          data-redacted="question"
+          className="max-w-[85%] rounded-2xl rounded-br-sm border border-slate-300 bg-slate-100 px-4 py-2 text-sm text-slate-600 italic"
+        >
+          {message.content}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="flex justify-end">
       <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-sky-600 px-4 py-2 whitespace-pre-wrap text-white">

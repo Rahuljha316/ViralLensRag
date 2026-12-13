@@ -13,6 +13,7 @@ import {
   getConversation,
   loadHistory,
   saveExchange,
+  type SourceText,
   type AnswerDraft,
   type SavedExchange,
 } from './repository.js';
@@ -178,6 +179,8 @@ export async function answerQuestion(
     pre.docs.pending > 0 ? `${text}\n\n${pendingNote(pre.docs.pending)}` : text;
 
   let draft: AnswerDraft;
+  /** Retrieved passages' text, kept in memory for the save-time quote check (never stored). */
+  let sources: SourceText[] = [];
   if (pre.docs.ready === 0) {
     // No searchable documents: fixed reply, no provider call.
     draft = {
@@ -238,6 +241,11 @@ export async function answerQuestion(
         ),
       };
     });
+    sources = search.chunks.map((c) => ({
+      documentId: c.documentId,
+      versionId: c.versionId,
+      text: (blocks.get(c.chunkId) ?? []).map((b) => b.text).join('\n'),
+    }));
     meta.candidates = { vector: search.vectorCandidates, fts: search.ftsCandidates };
     meta.bestSimilarity =
       search.bestSimilarity === null ? null : Math.round(search.bestSimilarity * 1e6) / 1e6;
@@ -357,7 +365,9 @@ export async function answerQuestion(
   signal?.throwIfAborted();
   // Step 9: question, answer and citations in one transaction, with the save-time check.
   progress('saving');
-  const saved = await deps.withUser((tx) => saveExchange(tx, conversationId, question, draft));
+  const saved = await deps.withUser((tx) =>
+    saveExchange(tx, conversationId, question, draft, sources),
+  );
   if (!saved) throw new ConversationNotFoundError();
 
   deps.logger.info(

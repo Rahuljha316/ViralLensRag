@@ -153,6 +153,7 @@ export async function handleIngest(
         skippedPages: doc.skippedPages.length,
         superseded: result.supersededVersionId,
         redacted: result.redacted,
+        redactedQuestions: result.redactedQuestions,
       },
       'ingest: version activated',
     );

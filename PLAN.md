@@ -38,7 +38,7 @@ Brief constraints: TypeScript throughout; Next.js + Tailwind frontend; Express b
 | D7 | Retrieval: vector search + PostgreSQL full-text + RRF. Reranker deferred until evaluation shows a need. Retrieval scores are never proof of answerability. |
 | D8 | Generation with numbered passages and block-level citation pointers returned as structured output (one contract for Gemini and OpenAI), validated and mapped back to chunk, document, version and page. (Until the provider migration: Anthropic `search_result` blocks and native citations.) |
 | D9 | Valid citation pointers are not semantic proof: lexical check + automated LLM support checking. Unsupported claims are **removed** and the answer is downgraded to PARTIAL with an explanation. |
-| D10 | Replacement and deletion **redact** assistant messages that cited the old or deleted content, delete their citations and retrieval metadata, and keep the user's question. |
+| D10 | Replacement and deletion **redact** assistant messages that cited the old or deleted content, delete their citations and retrieval metadata, and keep the user's question, unless the question quotes removed text (M6: 8+ consecutive words; titles and missing items alike). |
 | D11 | Disclosure states exactly what goes to Voyage, Gemini and (on fallback) OpenAI. No retention or training claims until verified against current terms. |
 | D12 | Storage keys are globally unique and immutable. `delete-file` is idempotent and needs no user context. |
 | D13 | Staged uploads are cleaned up on rollback; an orphan sweeper is the backstop. |
@@ -161,6 +161,7 @@ Owned by `app_maint`, same hardening:
 
 - `maint_stale_versions(older_than interval)` returns `(user_id, version_id)` for versions stuck in `queued`/`processing`.
 - `maint_referenced_storage_keys(keys text[])` returns the subset of keys still referenced by any version. Returns keys only, no user data.
+- `maint_unsearchable_chunk_versions(limit)` (M6) returns `(user_id, version_id)` for versions that still hold chunks but are not their document's current version. Column grants: `documents (id, current_version_id)`, `chunks (user_id, version_id)`, `document_versions.document_id`; no content column.
 
 ### Transaction-local user context
 
@@ -180,7 +181,7 @@ pg-boss 12 supports `send(name, data, { db })` with a custom adapter (Drizzle: `
 | `ingest-dead` | `{ userId, versionId }` | `withUser(userId)` | Marks version `failed`, sends `delete-file` in the same transaction |
 | `delete-file` | `{ storageKey }` | **none**, no user-owned DB access | `retryLimit 10`, backoff, `deadLetter: delete-file-dead` |
 | `delete-file-dead` | `{ storageKey }` | none | Logs the key; the orphan sweeper is the backstop |
-| `reconcile` | none | per-row `withUser` after `maint_stale_versions` | Every 10 min; re-sends `ingest` (singleton prevents duplicates) |
+| `reconcile` | none | per-row `withUser` after `maint_stale_versions` / `maint_unsearchable_chunk_versions` | Every 10 min; re-sends `ingest` for versions idle > `RECONCILE_STALE_MINUTES` (singleton prevents duplicates), fails them after `RECONCILE_GIVE_UP_HOURS`; removes chunks of non-current versions, redacting answers that cite them (M6) |
 | `orphan-sweep` | none | `maint_referenced_storage_keys` only | Every hour (section 8) |
 
 Queues are created at startup with `createQueue()` (a send to a missing queue fails at commit). The `pgboss` schema is created by migrations as `app_owner`; at runtime pg-boss runs with `migrate: false`, `createSchema: false`. Job payloads never contain document content.
@@ -293,6 +294,13 @@ Answers generated before activation but saved after it fail the save-time "cited
 Lock the document; redact messages citing any of its versions (`source_deleted`); delete their citations; delete the document (cascading to versions, chunks, blocks); send `delete-file` for each remaining storage key; commit.
 
 Redacted messages are never included in history sent to the LLM. User questions are kept. Database backups retain deleted data until they rotate out (README risk).
+
+### M6 implementation notes
+
+- **Question redaction.** Deletion (and activation, for the old version) also scans the user's questions, conversation titles and missing items for runs of 8+ consecutive normalised words of the removed content; matches are replaced by a fixed notice (a question keeps `role = 'user'`, gets `redaction_reason`; migration 0008 relaxes the check constraint). For a replacement, text the new version still contains is not "removed". The deletion notice omits the document title.
+- **Locks.** Activation, deletion and reconciliation take a per-user advisory lock (`lockUserSources`, exclusive) before any row lock; saving an exchange takes it shared. This prevents deadlock (a save locks its conversation then documents; deletion locks a document then updates conversation titles) and guarantees the quote scan sees every committed question.
+- **In-flight answers.** `saveExchange` locks every retrieved document `FOR SHARE` (not only cited ones) and checks the question and missing items against retrieved passages whose version is no longer current (kept in memory, never stored).
+- **API.** `DELETE /api/documents/:id` → 200 `{ redactedAnswers, redactedQuestions }`; 404 for unknown, malformed or other users' ids.
 
 ---
 
@@ -480,6 +488,6 @@ Never cut: RLS and tests, transactional enqueue, activation and deletion with re
 - Mixed PDFs: image-only pages are not searchable.
 - The low-score early exit could skip an answerable question; the floor is tuned on the evaluation set.
 - Backups retain deleted data until they rotate out.
-- User questions are kept after redaction and may quote document text.
+- User questions are kept after redaction; quotes shorter than 8 words, or paraphrases, of removed text are not detected.
 - Public signup: cost and abuse risk, limited by rate limits and quotas.
 - The storage quota is logical; physical disk usage briefly exceeds it while deletions are pending.

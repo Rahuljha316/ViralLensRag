@@ -13,7 +13,11 @@ const AUTH_FUNCTIONS = [
   'auth_delete_session',
   'auth_purge_expired_sessions',
 ];
-const MAINT_FUNCTIONS = ['maint_stale_versions', 'maint_referenced_storage_keys'];
+const MAINT_FUNCTIONS = [
+  'maint_stale_versions',
+  'maint_referenced_storage_keys',
+  'maint_unsearchable_chunk_versions',
+];
 
 describe('catalog', () => {
   it('public contains exactly the nine application tables, each with RLS enabled and forced', async () => {
@@ -163,7 +167,8 @@ describe('catalog', () => {
           WHERE has_table_privilege(r.role, format('public.%I', t.tbl), p)
         ) AS table_privs
       FROM unnest(ARRAY['app_runtime', 'app_auth', 'app_maint']) AS r(role)
-      CROSS JOIN unnest(ARRAY['users', 'sessions', 'document_versions']) AS t(tbl)`);
+      CROSS JOIN unnest(ARRAY['users', 'sessions', 'document_versions', 'documents', 'chunks',
+                              'chunk_blocks', 'messages', 'citations', 'conversations']) AS t(tbl)`);
     const g = Object.fromEntries(
       rows.map((r) => [`${r.role}.${r.tbl}`, { cols: r.cols, table: r.table_privs }]),
     );
@@ -180,10 +185,17 @@ describe('catalog', () => {
 
     expect(g['app_maint.users']).toEqual(none);
     expect(g['app_maint.sessions']).toEqual(none);
+    // M6: reconciliation reads which versions hold chunks and which version is current; ids only.
     expect(g['app_maint.document_versions']).toEqual({
-      cols: ['id', 'status', 'storage_key', 'updated_at', 'user_id'],
+      cols: ['document_id', 'id', 'status', 'storage_key', 'updated_at', 'user_id'],
       table: [],
     });
+    expect(g['app_maint.documents']).toEqual({ cols: ['current_version_id', 'id'], table: [] });
+    expect(g['app_maint.chunks']).toEqual({ cols: ['user_id', 'version_id'], table: [] });
+    // No content-bearing column anywhere: no titles, chunk text, blocks, messages or citations.
+    for (const t of ['chunk_blocks', 'messages', 'citations', 'conversations']) {
+      expect(g[`app_maint.${t}`]).toEqual(none);
+    }
   });
 
   it('V12: pgvector >= 0.8 with hnsw.iterative_scan available to the runtime role', async () => {
