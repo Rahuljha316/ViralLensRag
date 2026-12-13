@@ -12,10 +12,13 @@ export interface EmbeddingProvider {
   /** Recorded in `chunks.embedding_model`. */
   readonly model: string;
   readonly dimensions: number;
-  /** One vector per input, in input order (`input_type: document`). */
+  /**
+   * One vector per input, in input order (`input_type: document`). `onBatch` is called after
+   * each request succeeds (ingestion uses it as a progress heartbeat).
+   */
   embedDocuments(
     texts: readonly string[],
-    opts?: { signal?: AbortSignal | undefined },
+    opts?: { signal?: AbortSignal | undefined; onBatch?: (() => void) | undefined },
   ): Promise<number[][]>;
   /** One vector for a search query (`input_type: query`), in the same space as documents. */
   embedQuery(text: string, opts?: { signal?: AbortSignal | undefined }): Promise<number[]>;

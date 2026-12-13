@@ -308,8 +308,11 @@ export const workerEnvSchema = z
     ...uploadTimingFields,
     ...ingestionFields,
     /**
-     * A queued/processing version untouched this long is re-sent to ingest. Longer than an
-     * ingest job's 15-minute expiry, so a job that is merely slow is not duplicated.
+     * A queued/processing version untouched this long is re-sent to ingest. A working ingest job
+     * refreshes its version every minute and after each embedding batch, and a rate-limit pause
+     * resumes within 10 minutes, so only a lost job (worker crash) goes stale. A re-sent job is
+     * never a second concurrent one: the ingest queue holds one queued and one active job per
+     * version at most, and activation is idempotent.
      */
     RECONCILE_STALE_MINUTES: z.coerce.number().int().min(20).max(1440).default(30),
     /** A version still not processed this long after upload is failed (processing_failed). */

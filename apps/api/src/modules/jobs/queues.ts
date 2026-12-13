@@ -1,5 +1,7 @@
 import type { Queue } from 'pg-boss';
 import { z } from 'zod';
+import { limitsFor } from '../../providers/embedding/rateLimit.js';
+import { DEFAULT_MAX_BATCH_TOKENS } from '../../providers/embedding/voyage.js';
 import { STORAGE_KEY_PATTERN } from '../../storage/keys.js';
 
 /**
@@ -22,6 +24,60 @@ export interface QueueDefinition {
 }
 
 /**
+ * Estimated embedding tokens per PDF page, for sizing the ingest job. A dense text page is about
+ * 500–600 tokens; a 500-page PDF is then about 300K tokens.
+ */
+export const ESTIMATED_TOKENS_PER_PAGE = 600;
+
+export interface IngestTimingSettings {
+  maxPages: number;
+  extractTimeoutSeconds: number;
+  /** The key's per-minute limits (EMBEDDING_RPM / EMBEDDING_TPM). */
+  rpm: number;
+  tpm: number;
+  batchMaxTokens: number;
+}
+
+/** Lower and upper bounds of the ingest job expiry. */
+const INGEST_EXPIRE_MIN_SECONDS = 15 * 60;
+const INGEST_EXPIRE_MAX_SECONDS = 24 * 60 * 60;
+
+/**
+ * How long one ingest job may stay active (pg-boss `expireInSeconds`), derived from the limits.
+ *
+ * The largest allowed PDF (maxPages × ESTIMATED_TOKENS_PER_PAGE tokens) is embedded at document
+ * embedding's share of the per-minute limits (limitsFor): its duration is the larger of the
+ * token-bound and the request-bound time. Half as much again is added as margin (rate-limit
+ * waits, estimates), plus the extraction time limit and five minutes for everything else.
+ *
+ * Defaults (500 pages, 3 RPM, 9K TPM, 6K tokens per batch): 300K tokens at 8K tokens/min is
+ * 37.5 min, 50 requests at 2/min is 25 min, so 37.5 × 1.5 + 3 + 5 min ≈ 64 min.
+ *
+ * A job that expires anyway is retried by pg-boss (and embeds from the start again): slower,
+ * never wrong, because activation is idempotent.
+ */
+export function ingestExpireInSeconds(s: IngestTimingSettings): number {
+  const { rpm, tpm } = limitsFor({ rpm: s.rpm, tpm: s.tpm }, 'document');
+  const tokens = s.maxPages * ESTIMATED_TOKENS_PER_PAGE;
+  const requests = Math.ceil(tokens / s.batchMaxTokens);
+  const embedMinutes = Math.max(tokens / tpm, requests / rpm);
+  const seconds = Math.ceil(s.extractTimeoutSeconds + embedMinutes * 60 * 1.5 + 300);
+  return Math.min(INGEST_EXPIRE_MAX_SECONDS, Math.max(INGEST_EXPIRE_MIN_SECONDS, seconds));
+}
+
+/**
+ * The ingest expiry for the default settings. The API creates queues with it; the worker, which
+ * reads the actual settings, re-applies the derived value at startup (ensureQueues).
+ */
+export const DEFAULT_INGEST_EXPIRE_SECONDS = ingestExpireInSeconds({
+  maxPages: 500,
+  extractTimeoutSeconds: 180,
+  rpm: 3,
+  tpm: 9000,
+  batchMaxTokens: DEFAULT_MAX_BATCH_TOKENS,
+});
+
+/**
  * In creation order: a dead-letter queue must exist before the queue that names it.
  * No queue is partitioned: `partition: true` makes pg-boss create a table at runtime, which
  * app_runtime cannot do.
@@ -36,7 +92,8 @@ export const QUEUE_DEFINITIONS: readonly QueueDefinition[] = [
       retryLimit: 3,
       retryDelay: 30,
       retryBackoff: true,
-      expireInSeconds: 900,
+      // Long enough for the largest PDF at the configured rate limits (ingestExpireInSeconds).
+      expireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS,
       heartbeatSeconds: 30,
       deadLetter: QUEUE.ingestDead,
     },

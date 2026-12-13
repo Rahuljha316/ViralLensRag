@@ -17,8 +17,12 @@ import {
 import {
   handleIngest,
   handleIngestDead,
+  resumeDelaySeconds,
   type IngestDeps,
 } from '../../src/modules/ingestion/ingest.js';
+import { claimVersion } from '../../src/modules/ingestion/repository.js';
+import { runReconcile } from '../../src/modules/jobs/reconcile.js';
+import { EmbeddingError, type EmbeddingProvider } from '../../src/providers/embedding/types.js';
 import { JobSender } from '../../src/modules/jobs/boss.js';
 import { QUEUE } from '../../src/modules/jobs/queues.js';
 import { newStorageKey } from '../../src/storage/keys.js';
@@ -900,5 +904,314 @@ describe('persisted job failures (pg-boss output)', () => {
       },
     });
     expect(dead?.source_output).toEqual(failed?.output);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Stage 2: rate-limit pauses, the progress heartbeat and reconciliation. Embeddings are faked; the
+// pg-boss start time is advanced in SQL, since pg-boss compares it with the database clock.
+// ---------------------------------------------------------------------------------------------
+
+interface IngestJobRow {
+  id: string;
+  state: string;
+  retry_count: number;
+  deferred: boolean;
+  delay_s: number;
+  expire_seconds: number;
+}
+
+async function ingestJobs(versionId: string): Promise<IngestJobRow[]> {
+  const { rows } = await pool.query<IngestJobRow>(
+    `SELECT id, state, retry_count, start_after > now() AS deferred,
+            EXTRACT(EPOCH FROM start_after - now())::float8 AS delay_s, expire_seconds
+       FROM pgboss.job WHERE name = $1 AND data ->> 'versionId' = $2 ORDER BY created_on`,
+    [QUEUE.ingest, versionId],
+  );
+  return rows;
+}
+
+async function updatedAtMs(s: { userId: string; versionId: string }): Promise<number> {
+  return withUser(pool, s.userId, async ({ client }) => {
+    const { rows } = await client.query<{ t: number }>(
+      'SELECT (EXTRACT(EPOCH FROM updated_at) * 1000)::float8 AS t FROM document_versions WHERE id = $1',
+      [s.versionId],
+    );
+    return Number(rows[0]?.t);
+  });
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wraps the current fake embedder, running `before` ahead of each document call. */
+function embedderWith(
+  before: (opts: { onBatch?: (() => void) | undefined }) => Promise<void>,
+): EmbeddingProvider {
+  return {
+    get model() {
+      return embedder.model;
+    },
+    dimensions: 1024,
+    embedDocuments: async (t, o = {}) => {
+      await before(o);
+      return embedder.embedDocuments(t, o);
+    },
+    embedQuery: (t, o) => embedder.embedQuery(t, o),
+  };
+}
+
+describe('rate-limit pause: the job completes and a delayed successor finishes the version', () => {
+  it('pauses instead of failing: version still processing, nothing written, one delayed job', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    embedder.rateLimitFailures = 1;
+    embedder.rateLimitRetryAfterMs = 120_000;
+
+    expect(await run(s)).toBe('paused');
+    expect(await versionState(s)).toMatchObject({
+      status: 'processing',
+      storage_key: s.storageKey,
+    });
+    expect((await chunkStats(s)).chunks).toBe(0);
+    expect(await currentVersion(s)).toBeNull();
+
+    const queued = await ingestJobs(s.versionId);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ state: 'created', deferred: true });
+    // Retry-After 120 s.
+    expect(queued[0]?.delay_s).toBeGreaterThan(115);
+    expect(queued[0]?.delay_s).toBeLessThanOrEqual(120);
+
+    // The successor runs later and activates exactly one copy.
+    expect(await run(s)).toBe('ready');
+    const stats = await chunkStats(s);
+    expect(stats.chunks).toBeGreaterThan(0);
+    expect(stats.distinctOrdinals).toBe(stats.chunks);
+  });
+
+  it('resumes after Retry-After, kept between 30 s and 10 minutes (60 s without one)', () => {
+    expect(resumeDelaySeconds(undefined)).toBe(60);
+    expect(resumeDelaySeconds(5_000)).toBe(30);
+    expect(resumeDelaySeconds(119_500)).toBe(120);
+    expect(resumeDelaySeconds(3_600_000)).toBe(600);
+  });
+
+  it('a job already queued for the version (sent by reconciliation) is not duplicated', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    await withUser(pool, userId, (tx) => jobs.sendIngest(tx, { userId, versionId: s.versionId }));
+    embedder.rateLimitFailures = 1;
+
+    expect(await run(s)).toBe('paused');
+    const queued = await ingestJobs(s.versionId);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.state).toBe('created');
+    expect(await versionState(s)).toMatchObject({ status: 'processing' });
+  });
+
+  it('a version cancelled by a newer upload while rate limited gets no successor job', async () => {
+    const userId = await createUser(pool);
+    const pdf = await readFixture('text-heavy.pdf');
+    const s = await upload(userId, pdf);
+    const d = deps({
+      embedder: embedderWith(async () => {
+        await upload(userId, pdf, { documentId: s.documentId });
+        throw new EmbeddingError('embedding provider returned HTTP 429', true, 429, 60_000);
+      }),
+    });
+
+    expect(await run(s, d)).toBe('not_activated');
+    expect((await versionState(s)).status).toBe('cancelled');
+    expect(await ingestJobs(s.versionId)).toEqual([]);
+  });
+
+  it('if the successor cannot be scheduled, the job fails (pg-boss retries); the version is not left without a job', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    embedder.rateLimitFailures = 1;
+    const broken = Object.create(jobs) as JobSender;
+    broken.sendIngest = () => Promise.reject(new Error('queue unavailable'));
+
+    await expect(run(s, deps({ jobs: broken }))).rejects.toThrow('queue unavailable');
+    expect(await versionState(s)).toMatchObject({ status: 'processing' });
+    expect(await ingestJobs(s.versionId)).toEqual([]);
+  });
+
+  it('a version still rate limited past the give-up limit is failed, not paused again', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    await withUser(pool, userId, ({ client }) =>
+      client.query(
+        `UPDATE document_versions SET created_at = now() - interval '25 hours' WHERE id = $1`,
+        [s.versionId],
+      ),
+    );
+    embedder.rateLimitFailures = 1;
+
+    expect(await run(s, deps({ giveUpAfterMs: 24 * 3600_000 }))).toBe('failed');
+    expect(await versionState(s)).toMatchObject({
+      status: 'failed',
+      error_code: 'processing_failed',
+      storage_key: null,
+    });
+    expect(await ingestJobs(s.versionId)).toEqual([]);
+    expect(await deleteFileJobs(s.storageKey)).toHaveLength(1);
+  });
+
+  it('other transient failures still throw for a pg-boss retry, as before', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    embedder.transientFailures = 1;
+    await expect(run(s)).rejects.toMatchObject({ status: 503 });
+    expect(await ingestJobs(s.versionId)).toEqual([]);
+  });
+});
+
+describe('progress heartbeat and reconciliation', () => {
+  it('refreshes updated_at after each embedding batch', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    let before = 0;
+    let after = 0;
+    const d = deps({
+      heartbeatMs: 60_000,
+      embedder: embedderWith(async ({ onBatch }) => {
+        before = await updatedAtMs(s);
+        await pause(20);
+        onBatch?.();
+        await pause(100);
+        after = await updatedAtMs(s);
+      }),
+    });
+    expect(await run(s, d)).toBe('ready');
+    expect(after).toBeGreaterThan(before);
+  });
+
+  it('refreshes updated_at on a timer while the job waits (rate-limit slot, slow request)', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    let before = 0;
+    let after = 0;
+    const d = deps({
+      heartbeatMs: 50,
+      embedder: embedderWith(async () => {
+        before = await updatedAtMs(s);
+        await pause(300);
+        after = await updatedAtMs(s);
+      }),
+    });
+    expect(await run(s, d)).toBe('ready');
+    expect(after).toBeGreaterThan(before);
+  });
+
+  it('reconciliation leaves a job that is still working alone', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    const d = deps({
+      heartbeatMs: 100,
+      embedder: embedderWith(async () => {
+        // Longer than the stale threshold below, with the heartbeat running.
+        await pause(1500);
+        await runReconcile({
+          pool,
+          jobs,
+          logger: createLogger('silent'),
+          staleAfterMs: 1000,
+          giveUpAfterMs: 24 * 3600_000,
+        });
+      }),
+    });
+    expect(await run(s, d)).toBe('ready');
+    expect(await ingestJobs(s.versionId)).toEqual([]);
+  });
+
+  it('a crashed job (no heartbeat) goes stale and reconciliation re-sends it', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    // The job claimed the version, then its worker died: nothing refreshes the version any more.
+    await withUser(pool, userId, (tx) => claimVersion(tx, s.versionId));
+    await pause(1500);
+    await runReconcile({
+      pool,
+      jobs,
+      logger: createLogger('silent'),
+      staleAfterMs: 1000,
+      giveUpAfterMs: 24 * 3600_000,
+    });
+    const queued = await ingestJobs(s.versionId);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.state).toBe('created');
+    // The re-sent job finishes the version.
+    expect(await run(s)).toBe('ready');
+  });
+});
+
+describe('rate-limit pause through pg-boss', () => {
+  it('the paused job completes without using a retry; its delayed successor activates once', async () => {
+    const { registerWorkers } = await import('../../src/modules/jobs/worker.js');
+    const { boss: workerBoss } = await startBoss('worker');
+    try {
+      await registerWorkers({
+        boss: workerBoss,
+        pool,
+        storage,
+        logger: createLogger('silent'),
+        orphanGraceMs: 3600_000,
+        embedder: embedderWith(() => Promise.resolve()),
+        ingestLimits: LIMITS,
+        reconcile: { staleAfterMs: 30 * 60_000, giveUpAfterMs: 24 * 3600_000 },
+      });
+      // Jobs left queued by earlier tests (reconciliation re-sends) run first, so that none of
+      // them takes this test's scripted 429.
+      await workerBoss.drain(QUEUE.ingest, { timeoutSeconds: 60 });
+      const userId = await createUser(pool);
+      const s = await upload(userId, await readFixture('text-heavy.pdf'));
+      embedder.rateLimitFailures = 1;
+      embedder.rateLimitRetryAfterMs = 45_000;
+      await withUser(pool, userId, (tx) => jobs.sendIngest(tx, { userId, versionId: s.versionId }));
+      await workerBoss.drain(QUEUE.ingest, { timeoutSeconds: 60 });
+
+      // The first job queued its successor while it was still active (stately allows one queued
+      // job beside the active one), then completed: no retry spent, nothing dead-lettered.
+      let rows = await ingestJobs(s.versionId);
+      expect(rows.map((r) => r.state)).toEqual(['completed', 'created']);
+      expect(rows[0]?.retry_count).toBe(0);
+      expect(rows[1]?.deferred).toBe(true);
+      expect(rows[1]?.delay_s).toBeGreaterThan(40);
+      expect(rows[1]?.delay_s).toBeLessThanOrEqual(45);
+      expect(await versionState(s)).toMatchObject({ status: 'processing' });
+      expect((await chunkStats(s)).chunks).toBe(0);
+
+      // Stately + singleton key: no second queued job can be added for the version.
+      expect(
+        await withUser(pool, userId, (tx) =>
+          jobs.sendIngest(tx, { userId, versionId: s.versionId }),
+        ),
+      ).toBeNull();
+      expect(await ingestJobs(s.versionId)).toHaveLength(2);
+
+      // The rate-limit window passes: make the successor due.
+      await pool.query(
+        `UPDATE pgboss.job SET start_after = now() WHERE name = $1 AND state = 'created'
+            AND data ->> 'versionId' = $2`,
+        [QUEUE.ingest, s.versionId],
+      );
+      await workerBoss.drain(QUEUE.ingest, { timeoutSeconds: 60 });
+
+      rows = await ingestJobs(s.versionId);
+      expect(rows.map((r) => r.state)).toEqual(['completed', 'completed']);
+      expect(await versionState(s)).toMatchObject({ status: 'ready' });
+      expect(await currentVersion(s)).toBe(s.versionId);
+      const stats = await chunkStats(s);
+      expect(stats.chunks).toBeGreaterThan(0);
+      expect(stats.distinctOrdinals).toBe(stats.chunks);
+      expect(
+        (await jobsWhere(pool, 'versionId', s.versionId)).filter(
+          (j) => j.name === QUEUE.ingestDead,
+        ),
+      ).toEqual([]);
+    } finally {
+      await workerBoss.stop({ graceful: false });
+    }
   });
 });

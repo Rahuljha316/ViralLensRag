@@ -1,9 +1,17 @@
 // M2 / V5: the production pg-boss configuration runs as app_runtime without any DDL.
+import { randomUUID } from 'node:crypto';
 import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bossOptions, ensureQueues } from '../../src/modules/jobs/boss.js';
-import { ORPHAN_SWEEP_CRON, QUEUE, QUEUE_DEFINITIONS } from '../../src/modules/jobs/queues.js';
-import { runtimePool, testEnv } from '../helpers/db.js';
+import { withUser } from '../../src/db/withUser.js';
+import { JobSender, bossOptions, ensureQueues } from '../../src/modules/jobs/boss.js';
+import {
+  DEFAULT_INGEST_EXPIRE_SECONDS,
+  ORPHAN_SWEEP_CRON,
+  QUEUE,
+  QUEUE_DEFINITIONS,
+  ingestExpireInSeconds,
+} from '../../src/modules/jobs/queues.js';
+import { createUser, runtimePool, testEnv } from '../helpers/db.js';
 import { startBoss } from '../helpers/documents.js';
 
 const pool = runtimePool(1);
@@ -95,5 +103,68 @@ describe('production pg-boss options', () => {
 
   it('emitted no pg-boss errors', () => {
     expect(errors).toEqual([]);
+  });
+});
+
+describe('ingest job expiry (derived from the rate limits)', () => {
+  const defaults = {
+    maxPages: 500,
+    extractTimeoutSeconds: 180,
+    rpm: 3,
+    tpm: 9000,
+    batchMaxTokens: 6000,
+  };
+
+  it('defaults to about 64 minutes: 300K tokens at 8K tokens/min, plus half again and extraction', () => {
+    // 300K / 8K = 37.5 min (tokens bind: 50 requests at 2/min is only 25 min).
+    // 37.5 min × 1.5 + 180 s extraction + 300 s = 3,855 s.
+    expect(ingestExpireInSeconds(defaults)).toBe(3855);
+    expect(DEFAULT_INGEST_EXPIRE_SECONDS).toBe(3855);
+    expect(DEFAULT_INGEST_EXPIRE_SECONDS).toBeGreaterThanOrEqual(60 * 60);
+    expect(DEFAULT_INGEST_EXPIRE_SECONDS).toBeLessThanOrEqual(75 * 60);
+    const ingest = QUEUE_DEFINITIONS.find((d) => d.name === QUEUE.ingest);
+    expect(ingest?.options.expireInSeconds).toBe(DEFAULT_INGEST_EXPIRE_SECONDS);
+  });
+
+  it('follows the configured limits, within 15 minutes and 24 hours', () => {
+    // Requests bind when batches are small: 300 requests at 2/min = 150 min.
+    expect(ingestExpireInSeconds({ ...defaults, batchMaxTokens: 1000 })).toBe(
+      Math.ceil(180 + 150 * 60 * 1.5 + 300),
+    );
+    // Fewer pages, less time.
+    expect(ingestExpireInSeconds({ ...defaults, maxPages: 100 })).toBeLessThan(3855);
+    // A paid tier finishes quickly: the 15-minute floor applies.
+    expect(ingestExpireInSeconds({ ...defaults, rpm: 2000, tpm: 3_000_000 })).toBe(900);
+    // An absurdly low limit is capped.
+    expect(ingestExpireInSeconds({ ...defaults, rpm: 1, tpm: 100 })).toBe(24 * 60 * 60);
+  });
+
+  it('the worker applies its derived expiry; the API leaves it; new jobs carry it', async () => {
+    try {
+      await ensureQueues(worker, { ingestExpireInSeconds: 5000 });
+      expect(await worker.getQueue(QUEUE.ingest)).toMatchObject({ expireInSeconds: 5000 });
+
+      // The API reads none of the settings: its ensureQueues keeps the worker's value.
+      await ensureQueues(worker);
+      expect(await worker.getQueue(QUEUE.ingest)).toMatchObject({ expireInSeconds: 5000 });
+
+      // pg-boss copies the queue's expiry onto each job when it is sent.
+      const userId = await createUser(pool);
+      const versionId = randomUUID();
+      await withUser(pool, userId, (tx) =>
+        new JobSender(worker).sendIngest(tx, { userId, versionId }),
+      );
+      const { rows } = await pool.query<{ expire_seconds: number }>(
+        `SELECT expire_seconds FROM pgboss.job WHERE name = $1 AND data ->> 'versionId' = $2`,
+        [QUEUE.ingest, versionId],
+      );
+      expect(rows).toEqual([{ expire_seconds: 5000 }]);
+      await pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data ->> 'versionId' = $2`, [
+        QUEUE.ingest,
+        versionId,
+      ]);
+    } finally {
+      await ensureQueues(worker, { ingestExpireInSeconds: DEFAULT_INGEST_EXPIRE_SECONDS });
+    }
   });
 });

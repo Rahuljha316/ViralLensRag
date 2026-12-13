@@ -20,6 +20,8 @@ export interface ClaimedVersion {
   storageKey: string | null;
   sizeBytes: number;
   title: string;
+  /** Time since the version was uploaded, by the database clock. */
+  ageMs: number;
 }
 
 /**
@@ -36,8 +38,10 @@ export async function claimVersion(tx: UserTx, versionId: string): Promise<Claim
     storage_key: string | null;
     size_bytes: string;
     title: string;
+    age_ms: string;
   }>(
-    `SELECT v.id, v.document_id, v.status, v.storage_key, v.size_bytes::text, d.title
+    `SELECT v.id, v.document_id, v.status, v.storage_key, v.size_bytes::text, d.title,
+            (EXTRACT(EPOCH FROM pg_catalog.now() - v.created_at) * 1000)::bigint::text AS age_ms
        FROM public.document_versions v
        JOIN public.documents d ON d.id = v.document_id AND d.user_id = v.user_id
       WHERE v.id = $1 AND v.user_id = $2
@@ -56,7 +60,54 @@ export async function claimVersion(tx: UserTx, versionId: string): Promise<Claim
     storageKey: row.storage_key,
     sizeBytes: Number(row.size_bytes),
     title: row.title,
+    ageMs: Number(row.age_ms),
   };
+}
+
+/**
+ * Progress heartbeat: refreshes `updated_at` (by the update trigger) of a version that is still
+ * `processing`, so reconciliation does not take a long or rate-limited job for a lost one.
+ * Returns false once the version has left `processing` (activated, cancelled, deleted).
+ */
+export async function touchVersion(tx: UserTx, versionId: string): Promise<boolean> {
+  const { rowCount } = await tx.client.query(
+    `UPDATE public.document_versions SET status = status
+      WHERE id = $1 AND user_id = $2 AND status = 'processing'`,
+    [versionId, tx.userId],
+  );
+  return rowCount === 1;
+}
+
+export type ResumeScheduled = 'scheduled' | 'already_queued' | 'not_processing';
+
+/**
+ * Rate-limit pause: queues the version's next ingest job to start after `startAfterSeconds` and
+ * refreshes its `updated_at`, in this transaction, so the version is never left `processing`
+ * with no job to finish it. The caller's job then completes instead of failing, keeping its
+ * pg-boss retries for real failures.
+ *
+ * - `scheduled`: the successor job was queued (stately allows one queued job beside the
+ *   caller's active one);
+ * - `already_queued`: a queued job for the version exists already (reconciliation sent one);
+ *   it will finish the version, and no second one is created;
+ * - `not_processing`: the version was cancelled, deleted or finished meanwhile; nothing to do.
+ * A failure to send throws and rolls back, so the caller's job fails and pg-boss retries it.
+ */
+export async function scheduleIngestResume(
+  tx: UserTx,
+  jobs: JobSender,
+  versionId: string,
+  startAfterSeconds: number,
+): Promise<ResumeScheduled> {
+  const { rows } = await tx.client.query<{ status: string }>(
+    `SELECT status FROM public.document_versions
+      WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+    [versionId, tx.userId],
+  );
+  if (rows[0]?.status !== 'processing') return 'not_processing';
+  await touchVersion(tx, versionId);
+  const id = await jobs.sendIngest(tx, { userId: tx.userId, versionId }, { startAfterSeconds });
+  return id ? 'scheduled' : 'already_queued';
 }
 
 /**

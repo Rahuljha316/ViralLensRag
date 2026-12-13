@@ -151,12 +151,13 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
 
   async embedDocuments(
     texts: readonly string[],
-    opts: { signal?: AbortSignal | undefined } = {},
+    opts: { signal?: AbortSignal | undefined; onBatch?: (() => void) | undefined } = {},
   ): Promise<number[][]> {
     try {
       const vectors: number[][] = [];
       for (const batch of this.batches(texts)) {
         vectors.push(...(await this.embedBatch(batch, 'document', opts.signal)));
+        opts.onBatch?.();
       }
       assertVectors(vectors, texts.length, this.dimensions);
       return vectors;

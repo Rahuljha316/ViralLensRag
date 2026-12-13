@@ -33,6 +33,8 @@ export async function registerWorkers(deps: WorkerDeps): Promise<void> {
     embedder: deps.embedder,
     logger,
     limits: deps.ingestLimits,
+    // A version still rate limited past this age is failed, not paused again.
+    giveUpAfterMs: deps.reconcile.giveUpAfterMs,
   };
 
   // One job per fetch; job.signal aborts extraction and embedding when the claim is lost.

@@ -51,6 +51,12 @@ export class FakeEmbedder implements EmbeddingProvider {
   transientFailures = 0;
   /** Throw a non-transient (rejected) error on every call. */
   reject = false;
+  /**
+   * Throw the error a provider gives once its rate limit did not clear in time (HTTP 429, with
+   * Retry-After `rateLimitRetryAfterMs`) on the next N calls.
+   */
+  rateLimitFailures = 0;
+  rateLimitRetryAfterMs: number | undefined = undefined;
   /** Runs before each call returns. */
   beforeReturn: (() => Promise<void>) | null = null;
 
@@ -58,7 +64,7 @@ export class FakeEmbedder implements EmbeddingProvider {
 
   async embedDocuments(
     texts: readonly string[],
-    opts: { signal?: AbortSignal | undefined } = {},
+    opts: { signal?: AbortSignal | undefined; onBatch?: (() => void) | undefined } = {},
   ): Promise<number[][]> {
     opts.signal?.throwIfAborted();
     this.calls.push([...texts]);
@@ -66,6 +72,15 @@ export class FakeEmbedder implements EmbeddingProvider {
     if (this.transientFailures > 0) {
       this.transientFailures--;
       throw new EmbeddingError('embedding provider returned HTTP 503', true, 503);
+    }
+    if (this.rateLimitFailures > 0) {
+      this.rateLimitFailures--;
+      throw new EmbeddingError(
+        'embedding provider returned HTTP 429',
+        true,
+        429,
+        this.rateLimitRetryAfterMs,
+      );
     }
     if (this.beforeReturn) await this.beforeReturn();
     return texts.map((t) => fakeVector(t));

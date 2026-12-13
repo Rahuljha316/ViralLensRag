@@ -5,6 +5,7 @@ import { assertRuntimeRoleSafe } from './db/roleCheck.js';
 import { createLogger } from './logger.js';
 import { safeError, startupErrorMessage } from './logging/safeError.js';
 import { createBoss, ensureQueues } from './modules/jobs/boss.js';
+import { ingestExpireInSeconds } from './modules/jobs/queues.js';
 import { registerWorkers } from './modules/jobs/worker.js';
 import {
   createEmbeddingProvider,
@@ -34,7 +35,15 @@ async function main(): Promise<void> {
 
   const boss = createBoss(env.DATABASE_URL_RUNTIME, 'worker', logger);
   await boss.start();
-  await ensureQueues(boss);
+  // The ingest job expiry follows the page limit and the embedding rate limits (queues.ts).
+  const ingestExpireSeconds = ingestExpireInSeconds({
+    maxPages: env.MAX_PAGES,
+    extractTimeoutSeconds: env.EXTRACT_TIMEOUT_SECONDS,
+    rpm: env.EMBEDDING_RPM,
+    tpm: env.EMBEDDING_TPM,
+    batchMaxTokens: env.EMBEDDING_BATCH_MAX_TOKENS,
+  });
+  await ensureQueues(boss, { ingestExpireInSeconds: ingestExpireSeconds });
   await registerWorkers({
     boss,
     pool,
@@ -55,7 +64,10 @@ async function main(): Promise<void> {
     },
   });
   // Names only: a provider endpoint overridden by a *_BASE_URL setting (a local stand-in).
-  logger.info({ endpointOverrides: overriddenEndpoints(env) }, 'worker started');
+  logger.info(
+    { endpointOverrides: overriddenEndpoints(env), ingestExpireSeconds },
+    'worker started',
+  );
   // Opt-in liveness file for a container health check (Docker sets WORKER_HEARTBEAT_FILE).
   const heartbeat = env.WORKER_HEARTBEAT_FILE
     ? startHeartbeat(env.WORKER_HEARTBEAT_FILE, logger)

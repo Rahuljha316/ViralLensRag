@@ -10,7 +10,14 @@ import { ingestPayloadSchema } from '../jobs/queues.js';
 import { processDocument } from './document.js';
 import { IngestError, isIngestError } from './errors.js';
 import { extractPdf, type ExtractOptions, type RawDocument } from './pdf/extract.js';
-import { activateVersion, claimVersion, failVersion } from './repository.js';
+import {
+  activateVersion,
+  claimVersion,
+  failVersion,
+  scheduleIngestResume,
+  touchVersion,
+  type ClaimedVersion,
+} from './repository.js';
 
 export interface IngestLimits {
   maxPages: number;
@@ -28,6 +35,13 @@ export interface IngestDeps {
   limits: IngestLimits;
   /** Injectable for tests; defaults to the worker-thread extractor. */
   extract?: (data: Uint8Array, opts: ExtractOptions) => Promise<RawDocument>;
+  /**
+   * A version uploaded longer ago than this is failed rather than paused again for the rate
+   * limit (the worker passes RECONCILE_GIVE_UP_HOURS). Default 24 hours.
+   */
+  giveUpAfterMs?: number;
+  /** Interval of the progress heartbeat while a version is processed. Default one minute. */
+  heartbeatMs?: number;
 }
 
 export type IngestOutcome =
@@ -35,9 +49,71 @@ export type IngestOutcome =
   | 'skipped' // nothing to do: gone, cancelled, already ready or failed
   | 'ready'
   | 'failed'
-  | 'not_activated'; // finished, but cancelled or deleted meanwhile
+  | 'not_activated' // finished, but cancelled or deleted meanwhile
+  | 'paused'; // rate limited: a successor job is scheduled to start later
 
 const PDF_MAGIC = Buffer.from('%PDF-', 'latin1');
+
+const DEFAULT_GIVE_UP_AFTER_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_HEARTBEAT_MS = 60_000;
+/**
+ * A rate-limit pause resumes after the provider's Retry-After, within these bounds. The upper
+ * bound stays well below reconciliation's stale threshold (at least 20 minutes), so a paused
+ * version is never taken for a lost one.
+ */
+const RESUME_DEFAULT_SECONDS = 60;
+const RESUME_MIN_SECONDS = 30;
+const RESUME_MAX_SECONDS = 600;
+
+export function resumeDelaySeconds(retryAfterMs: number | undefined): number {
+  const seconds =
+    retryAfterMs !== undefined ? Math.ceil(retryAfterMs / 1000) : RESUME_DEFAULT_SECONDS;
+  return Math.min(RESUME_MAX_SECONDS, Math.max(RESUME_MIN_SECONDS, seconds));
+}
+
+/** The embedder gave up waiting for the provider's rate limit (it is not a real failure). */
+function isRateLimitPause(err: unknown): err is EmbeddingError {
+  return err instanceof EmbeddingError && err.transient && err.category === 'rate_limited';
+}
+
+/**
+ * Refreshes the version's `updated_at` while it is processed: on every `beat()` (after each
+ * embedding batch) and on a timer (covering rate-limit waits, extraction and slow requests).
+ * Reconciliation re-sends only versions untouched for RECONCILE_STALE_MINUTES, so a working job is
+ * never taken for a lost one, while a crashed worker's version goes stale and is recovered.
+ * Touches never overlap; a failed touch is logged, not fatal.
+ */
+function startProgressHeartbeat(
+  touch: () => Promise<unknown>,
+  intervalMs: number,
+  log: Logger,
+): { beat: () => void; stop: () => Promise<void> } {
+  let inFlight: Promise<void> | null = null;
+  let stopped = false;
+  const beat = (): void => {
+    if (stopped || inFlight) return;
+    inFlight = touch()
+      .then(
+        () => undefined,
+        (err: unknown) => {
+          log.warn({ err: safeError(err) }, 'ingest: progress heartbeat failed');
+        },
+      )
+      .finally(() => {
+        inFlight = null;
+      });
+  };
+  const timer = setInterval(beat, intervalMs);
+  timer.unref();
+  return {
+    beat,
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      await inFlight;
+    },
+  };
+}
 
 function errnoCode(err: unknown): string | undefined {
   const code = (err as { code?: unknown } | null)?.code;
@@ -83,6 +159,11 @@ async function readOriginal(
  *     → failVersion (withUser)     on a terminal failure: failed + delete-file, job completes
  *     → throw                      on a transient failure: pg-boss retries; after the last
  *                                  retry the job is dead-lettered to `ingest-dead`
+ *     → scheduleIngestResume       when the provider's rate limit does not clear in time: the
+ *                                  next job is queued with a delayed start, this one completes
+ *
+ * While the job works, a heartbeat refreshes the version's `updated_at` (after each embedding
+ * batch and every minute), so reconciliation leaves a slow or rate-limited job alone.
  *
  * Nothing is written for the version until activation, and activation inserts the chunks,
  * marks the version ready and switches `current_version_id` in one transaction, so a version
@@ -108,6 +189,11 @@ export async function handleIngest(
     return 'skipped';
   }
 
+  const heartbeat = startProgressHeartbeat(
+    () => withUser(deps.pool, userId, (tx) => touchVersion(tx, versionId)),
+    deps.heartbeatMs ?? DEFAULT_HEARTBEAT_MS,
+    log,
+  );
   let pageCount: number | null = null;
   try {
     const bytes = await readOriginal(
@@ -126,8 +212,10 @@ export async function handleIngest(
     const doc = processDocument(raw, claim.title);
     const vectors = await deps.embedder.embedDocuments(
       doc.chunks.map((c) => c.embedText),
-      { signal },
+      { signal, onBatch: heartbeat.beat },
     );
+    // No touch may wait on the version's row lock while activation holds it.
+    await heartbeat.stop();
     // The job lost its claim (expired, or the worker is stopping): leave activation to the retry.
     signal?.throwIfAborted();
 
@@ -159,6 +247,10 @@ export async function handleIngest(
     );
     return 'ready';
   } catch (err) {
+    await heartbeat.stop();
+    if (isRateLimitPause(err) && !signal?.aborted) {
+      return await pauseForRateLimit(deps, claim, userId, err, log);
+    }
     const code = terminalCode(err);
     if (!code) {
       log.warn({ err: safeError(err) }, 'ingest: transient failure, will retry');
@@ -175,7 +267,57 @@ export async function handleIngest(
     );
     log.info({ code, failed }, 'ingest: terminal failure');
     return failed ? 'failed' : 'not_activated';
+  } finally {
+    await heartbeat.stop();
   }
+}
+
+/**
+ * The provider's rate limit did not clear within the embedder's wait budget. That is not a
+ * failure of this document, so it does not use up a pg-boss retry: the next job for the version
+ * is scheduled to start after Retry-After (scheduleIngestResume) and this job completes. Nothing
+ * of the attempt is kept; the next job embeds the document from the start (activation still
+ * writes exactly one copy).
+ *
+ * A version still being retried past the give-up limit is failed instead, so a key that is
+ * permanently over its limit cannot keep a version processing forever. If scheduling fails, the
+ * error is thrown: this job fails and pg-boss retries it, so the version is never left without a
+ * job.
+ */
+async function pauseForRateLimit(
+  deps: IngestDeps,
+  claim: ClaimedVersion,
+  userId: string,
+  err: EmbeddingError,
+  log: Logger,
+): Promise<IngestOutcome> {
+  const { versionId } = claim;
+  if (claim.ageMs > (deps.giveUpAfterMs ?? DEFAULT_GIVE_UP_AFTER_MS)) {
+    const failed = await withUser(deps.pool, userId, (tx) =>
+      failVersion(tx, deps.jobs, versionId, 'processing_failed'),
+    );
+    log.warn({ failed }, 'ingest: still rate limited after the give-up limit');
+    return failed ? 'failed' : 'not_activated';
+  }
+  const delaySeconds = resumeDelaySeconds(err.retryAfterMs);
+  let result;
+  try {
+    result = await withUser(deps.pool, userId, (tx) =>
+      scheduleIngestResume(tx, deps.jobs, versionId, delaySeconds),
+    );
+  } catch (scheduleErr) {
+    log.warn(
+      { err: safeError(scheduleErr) },
+      'ingest: could not schedule the resume after a rate-limit pause; the job will retry',
+    );
+    throw scheduleErr;
+  }
+  if (result === 'not_processing') {
+    log.info('ingest: rate limited, and the version is no longer processing');
+    return 'not_activated';
+  }
+  log.info({ delaySeconds, resume: result }, 'ingest: paused for the embedding rate limit');
+  return 'paused';
 }
 
 function terminalCode(err: unknown): IngestErrorCode | null {

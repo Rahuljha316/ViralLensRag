@@ -46,9 +46,22 @@ export function createBoss(connectionString: string, role: BossRole, logger?: Lo
  * Creates every queue (idempotent) and brings existing queues' options in line with the
  * definitions. A send to a queue that does not exist fails, so the API and the worker both run
  * this at startup.
+ *
+ * The ingest job expiry depends on the worker's settings (page limit, extraction time, embedding
+ * rate limits: ingestExpireInSeconds). The worker passes it and it is applied; the API, which
+ * does not read those settings, passes nothing and leaves an existing queue's expiry as the
+ * worker set it (a queue the API creates first gets the default-settings value).
  */
-export async function ensureQueues(boss: PgBoss): Promise<void> {
-  for (const { name, options } of QUEUE_DEFINITIONS) {
+export async function ensureQueues(
+  boss: PgBoss,
+  opts: { ingestExpireInSeconds?: number } = {},
+): Promise<void> {
+  for (const definition of QUEUE_DEFINITIONS) {
+    const { name } = definition;
+    const options = { ...definition.options };
+    if (name === QUEUE.ingest && opts.ingestExpireInSeconds !== undefined) {
+      options.expireInSeconds = opts.ingestExpireInSeconds;
+    }
     const existing = await boss.getQueue(name);
     if (!existing) {
       await boss.createQueue(name, options);
@@ -62,6 +75,9 @@ export async function ensureQueues(boss: PgBoss): Promise<void> {
     // Policy cannot change after creation (checked above); everything else is re-applied.
     const updatable = { ...options };
     delete updatable.policy;
+    if (name === QUEUE.ingest && opts.ingestExpireInSeconds === undefined) {
+      delete updatable.expireInSeconds;
+    }
     await boss.updateQueue(name, updatable);
   }
 }
@@ -79,12 +95,23 @@ export function bossDb(tx: UserTx): Db {
 export class JobSender {
   constructor(private readonly boss: PgBoss) {}
 
-  /** Enqueues ingestion of a version. Returns null if a job for it is already queued. */
-  async sendIngest(tx: UserTx, payload: IngestPayload): Promise<string | null> {
+  /**
+   * Enqueues ingestion of a version. Returns null if a job for it is already queued.
+   *
+   * The queue is stately with the version id as singleton key: at most one queued and one active
+   * job per version. So a job may queue its own successor while it is still active (a rate-limit
+   * pause), but no second queued job can exist. `startAfterSeconds` delays the job.
+   */
+  async sendIngest(
+    tx: UserTx,
+    payload: IngestPayload,
+    opts: { startAfterSeconds?: number } = {},
+  ): Promise<string | null> {
     if (payload.userId !== tx.userId) throw new Error('ingest payload user does not match context');
     return this.boss.send(QUEUE.ingest, payload, {
       db: bossDb(tx),
       singletonKey: payload.versionId,
+      ...(opts.startAfterSeconds !== undefined ? { startAfter: opts.startAfterSeconds } : {}),
     });
   }
 
