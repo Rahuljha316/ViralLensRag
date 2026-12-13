@@ -1,5 +1,8 @@
 import {
   askQuestionSchema,
+  type ApiError,
+  type AskProgressEvent,
+  type AskStage,
   type AskResponse,
   type Conversation,
   type ConversationListResponse,
@@ -27,11 +30,81 @@ export interface ChatRouterDeps {
 }
 
 const idSchema = z.uuid();
+const HEARTBEAT_MS = 15_000;
+
+function wantsEventStream(req: Request): boolean {
+  return (req.get('accept') ?? '').toLowerCase().includes('text/event-stream');
+}
+
+/**
+ * Server-sent events for one question (PLAN.md §12 step 9). Opened lazily on the first progress
+ * event, which comes after the conversation was found, so a 404 (and any validation or rate-limit
+ * error) is still an ordinary JSON response. Events:
+ *   progress  { stage }                      stage names only, never answer text
+ *   answer    AskResponse                    once, after support checking and saving
+ *   error     { error: { code, message } }   once, fixed messages; nothing was saved
+ */
+class AskEventStream {
+  started = false;
+  private heartbeat: NodeJS.Timeout | null = null;
+
+  constructor(private readonly res: Response) {}
+
+  private open(): void {
+    if (this.started) return;
+    this.started = true;
+    this.res.status(200);
+    this.res.set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      // no-transform: compression middleware (in a proxy) must not buffer the stream.
+      'Cache-Control': 'no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+    });
+    this.res.flushHeaders();
+    this.heartbeat = setInterval(() => {
+      this.res.write(': keep-alive\n\n');
+    }, HEARTBEAT_MS);
+    this.heartbeat.unref();
+  }
+
+  private send(event: string, data: unknown): void {
+    this.open();
+    // JSON never contains a raw newline, so one data line is always enough.
+    this.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+
+  progress(stage: AskStage): void {
+    const body: AskProgressEvent = { stage };
+    this.send('progress', body);
+  }
+
+  answer(body: AskResponse): void {
+    this.send('answer', body);
+    this.close();
+  }
+
+  error(err: HttpError): void {
+    const body: ApiError = { error: { code: err.code, message: err.message } };
+    this.send('error', body);
+    this.close();
+  }
+
+  stopHeartbeat(): void {
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = null;
+  }
+
+  close(): void {
+    this.stopHeartbeat();
+    if (this.started && !this.res.writableEnded) this.res.end();
+  }
+}
 const notFound = (): HttpError => new HttpError(404, 'not_found', 'Not found.');
 
 /**
- * Conversations and questions (PLAN.md §12). Answers are returned whole once saved; progress
- * events (SSE) belong with the chat UI (M5).
+ * Conversations and questions (PLAN.md §12). An answer is returned only once it has been
+ * support-checked and saved: as one JSON body (201), or, with `Accept: text/event-stream`, as
+ * progress events followed by the same body (AskEventStream).
  *
  * POST /api/conversations                  { question } → new conversation with its first answer
  * POST /api/conversations/:id/messages     { question } → next answer in a conversation
@@ -76,6 +149,7 @@ export function chatRouter({ pool, config, embedder, llm, logger }: ChatRouterDe
   async function ask(req: Request, res: Response, conversationId: string | null): Promise<void> {
     const ctx = getAuth(req);
     const question = parseQuestion(req);
+    const stream = wantsEventStream(req) ? new AskEventStream(res) : null;
     // Stop paying for provider calls when the client has gone; nothing is saved then.
     const abort = new AbortController();
     const onClose = (): void => {
@@ -87,31 +161,49 @@ export function chatRouter({ pool, config, embedder, llm, logger }: ChatRouterDe
         { embedder, llm, config: limits, logger, withUser: (fn) => ctx.withUser(fn) },
         { conversationId, question },
         abort.signal,
+        stream
+          ? (stage) => {
+              stream.progress(stage);
+            }
+          : undefined,
       );
       const body: AskResponse = saved;
-      res.status(201).json(body);
+      if (stream) stream.answer(body);
+      else res.status(201).json(body);
     } catch (err) {
-      if (err instanceof ConversationNotFoundError) throw notFound();
-      if (err instanceof ProviderUnavailableError) {
+      if (abort.signal.aborted) {
+        logger.info('question abandoned by the client; nothing saved');
+        stream?.close();
+        return;
+      }
+      let httpError: HttpError;
+      if (err instanceof ConversationNotFoundError) {
+        httpError = notFound();
+      } else if (err instanceof ProviderUnavailableError) {
         // Stage plus safe provider metadata (provider, status, category, request id): never the
         // question, passages or provider response text.
         logger.warn(
           { stage: err.stage, err: safeError(err.providerError) },
           'provider unavailable; nothing saved',
         );
-        res.set('Retry-After', '30');
-        throw new HttpError(
+        if (!stream?.started) res.set('Retry-After', '30');
+        httpError = new HttpError(
           503,
           'provider_unavailable',
           'The answering service is temporarily unavailable. Your question was not saved; please try again.',
         );
+      } else if (stream?.started) {
+        // Too late for an HTTP error: the error handler's job (a safe log) is done here and the
+        // stream ends with a fixed error event.
+        logger.error({ err: safeError(err) }, 'unhandled error while answering');
+        httpError = new HttpError(500, 'internal_error', 'Something went wrong.');
+      } else {
+        throw err;
       }
-      if (abort.signal.aborted) {
-        logger.info('question abandoned by the client; nothing saved');
-        return;
-      }
-      throw err;
+      if (stream?.started) stream.error(httpError);
+      else throw httpError;
     } finally {
+      stream?.stopHeartbeat();
       res.off('close', onClose);
     }
   }

@@ -13,14 +13,15 @@
     "db:destroy": "docker compose -f docker-compose.db.yml down -v",
     "db:migrate": "pnpm --filter @app/api db:migrate",
     "db:reset:test": "pnpm --filter @app/api db:reset:test",
-    "test": "pnpm --filter @app/api test",
+    "test": "pnpm -r --workspace-concurrency=1 test",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "dev:api": "pnpm --filter @app/api dev",
     "dev:worker": "pnpm --filter @app/api dev:worker",
-    "smoke:voyage": "pnpm --filter @app/api smoke:voyage"
+    "smoke:voyage": "pnpm --filter @app/api smoke:voyage",
+    "dev:web": "pnpm --filter @app/web dev"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

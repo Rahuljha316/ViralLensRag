@@ -14,6 +14,8 @@ import type {
   Passage,
   RawCitation,
   RewriteResult,
+  SupportCheckResult,
+  SupportClaim,
 } from '../../src/providers/llm/types.js';
 import { LlmError } from '../../src/providers/llm/types.js';
 import { testConfig } from './http.js';
@@ -216,6 +218,35 @@ export class FakeLlm implements LlmProvider {
     Promise.resolve({ text: input.question, stopReason: 'end_turn' });
   onGenerate: (call: GenerateCall, attempt: number) => Promise<GeneratedAnswer> = () =>
     Promise.resolve(reply('STATUS: NOT_FOUND\nMISSING:\n'));
+
+  checks: { question: string; claims: SupportClaim[] }[] = [];
+  /**
+   * Default: a trusting checker (cited claims `supported`, uncited ones `non_factual`), so tests
+   * written before support checking keep their meaning. The lexical check still applies.
+   */
+  onCheck: (
+    input: { question: string; claims: readonly SupportClaim[] },
+    attempt: number,
+  ) => Promise<SupportCheckResult> = (input) =>
+    Promise.resolve({
+      verdicts: input.claims.map((c) => ({
+        id: c.id,
+        label: c.evidence.length > 0 ? ('supported' as const) : ('non_factual' as const),
+      })),
+      stopReason: 'end_turn',
+    });
+
+  checkSupport(
+    input: { question: string; claims: readonly SupportClaim[] },
+    opts: LlmCallOptions = {},
+  ): Promise<SupportCheckResult> {
+    opts.signal?.throwIfAborted();
+    this.checks.push({
+      question: input.question,
+      claims: input.claims.map((c) => ({ ...c, evidence: c.evidence.map((e) => ({ ...e })) })),
+    });
+    return this.onCheck(input, this.checks.length);
+  }
 
   rewriteQuery(
     input: { history: readonly HistoryTurn[]; question: string },

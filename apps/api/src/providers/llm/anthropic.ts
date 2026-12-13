@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
 import type {
   BetaContentBlock,
   BetaMessage,
@@ -7,8 +8,11 @@ import type {
 import {
   ANSWER_SYSTEM_PROMPT,
   REWRITE_SYSTEM_PROMPT,
+  SUPPORT_OUTPUT_SCHEMA,
+  SUPPORT_SYSTEM_PROMPT,
   answerQuestionText,
   rewriteUserMessage,
+  supportUserMessage,
 } from './prompts.js';
 import {
   LlmError,
@@ -21,6 +25,9 @@ import {
   type Passage,
   type RawCitation,
   type RewriteResult,
+  SUPPORT_LABELS,
+  type SupportCheckResult,
+  type SupportClaim,
 } from './types.js';
 
 /**
@@ -42,6 +49,7 @@ export interface AnthropicOptions {
   model: string;
   answerEffort: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   rewriteEffort: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  supportEffort: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   refusalFallback: boolean;
   maxOutputTokens: number;
   timeoutMs: number;
@@ -54,6 +62,23 @@ export interface AnthropicOptions {
 
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const REWRITE_MAX_TOKENS = 4000;
+const SUPPORT_MAX_TOKENS = 16_000;
+
+const supportOutput = z.object({
+  verdicts: z.array(z.object({ id: z.number().int(), label: z.enum(SUPPORT_LABELS) })),
+});
+
+/** Parses the checker's JSON; null when it is not valid JSON of the expected shape. */
+export function parseSupportOutput(text: string): SupportCheckResult['verdicts'] {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = supportOutput.safeParse(json);
+  return parsed.success ? parsed.data.verdicts : null;
+}
 /** Longest standalone query accepted from the rewrite. */
 export const MAX_REWRITE_CHARS = 1000;
 
@@ -210,5 +235,33 @@ export class AnthropicLlmProvider implements LlmProvider {
       stopReason: stopReason(res.stop_reason),
       model: res.model,
     };
+  }
+
+  /**
+   * Support checking (PLAN.md §12 step 8): plain-text input (no search_result blocks, so no
+   * citations, which structured outputs do not allow) and a JSON-schema output format.
+   */
+  async checkSupport(
+    input: { question: string; claims: readonly SupportClaim[] },
+    opts: LlmCallOptions = {},
+  ): Promise<SupportCheckResult> {
+    const res = await this.create(
+      {
+        max_tokens: SUPPORT_MAX_TOKENS,
+        system: SUPPORT_SYSTEM_PROMPT,
+        output_config: {
+          effort: this.opts.supportEffort,
+          format: { type: 'json_schema', schema: SUPPORT_OUTPUT_SCHEMA },
+        },
+        messages: [{ role: 'user', content: supportUserMessage(input.question, input.claims) }],
+      },
+      opts,
+    );
+    const reason = stopReason(res.stop_reason);
+    if (reason !== 'end_turn') return { verdicts: null, stopReason: reason };
+    const text = finalModelContent(res.content)
+      .map((b) => (b.type === 'text' ? b.text : ''))
+      .join('');
+    return { verdicts: parseSupportOutput(text), stopReason: reason };
   }
 }

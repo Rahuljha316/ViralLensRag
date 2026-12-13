@@ -59,6 +59,36 @@ export interface RewriteResult {
   stopReason: LlmStopReason;
 }
 
+/** One excerpt a claim cites, as stored for the chunk (never the model's own quotation). */
+export interface SupportEvidence {
+  /** `<document title> · v<n> · pp.a–b`. */
+  title: string;
+  text: string;
+}
+
+/** One answer sentence to be labelled by the support checker. */
+export interface SupportClaim {
+  id: number;
+  /** The sentence without citation markers. */
+  text: string;
+  /** The excerpts the sentence cites; empty for an uncited sentence. */
+  evidence: SupportEvidence[];
+}
+
+export const SUPPORT_LABELS = ['supported', 'unsupported', 'non_factual'] as const;
+export type SupportLabel = (typeof SUPPORT_LABELS)[number];
+
+export interface SupportVerdict {
+  id: number;
+  label: SupportLabel;
+}
+
+export interface SupportCheckResult {
+  /** Null when the model gave nothing usable (refusal, truncation, malformed JSON). */
+  verdicts: SupportVerdict[] | null;
+  stopReason: LlmStopReason;
+}
+
 export interface LlmCallOptions {
   signal?: AbortSignal | undefined;
 }
@@ -75,6 +105,15 @@ export interface LlmProvider {
     input: { passages: readonly Passage[]; question: string; standaloneQuery: string | null },
     opts?: LlmCallOptions,
   ): Promise<GeneratedAnswer>;
+  /**
+   * Labels each claim `supported`, `unsupported` or `non_factual` against its own evidence only
+   * (PLAN.md §12 step 8, effort `low`, structured output). Automated, not proof: the chat module
+   * combines it with a deterministic lexical check and never trusts it alone.
+   */
+  checkSupport(
+    input: { question: string; claims: readonly SupportClaim[] },
+    opts?: LlmCallOptions,
+  ): Promise<SupportCheckResult>;
 }
 
 /**

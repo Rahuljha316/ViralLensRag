@@ -1,3 +1,4 @@
+import type { AskStage } from '@app/shared';
 import type { Logger } from 'pino';
 import type { ChatConfig } from '../../config/appConfig.js';
 import type { UserTx } from '../../db/withUser.js';
@@ -6,6 +7,7 @@ import { LlmError, type LlmProvider, type GeneratedAnswer } from '../../provider
 import { buildContext, type ContextPassage } from '../retrieval/context.js';
 import { hybridSearch, loadBlocks, type HybridSearchResult } from '../retrieval/search.js';
 import { parseAnswer, type ParsedAnswer } from './parse.js';
+import { checkSupport } from './support.js';
 import {
   documentStatus,
   getConversation,
@@ -16,7 +18,7 @@ import {
 } from './repository.js';
 
 /**
- * Answering one question (PLAN.md §12, steps 1–7 and 9; support checking, step 8, is M5).
+ * Answering one question (PLAN.md §12, steps 1–9).
  *
  * Retrieval and generation are separate stages: retrieval picks passages by rank only, and only
  * the generation stage, constrained to those passages, decides whether there is an answer.
@@ -46,7 +48,7 @@ export function pendingNote(pending: number): string {
 export class ProviderUnavailableError extends Error {
   override readonly name = 'ProviderUnavailableError';
   constructor(
-    readonly stage: 'rewrite' | 'embedding' | 'generation',
+    readonly stage: 'rewrite' | 'embedding' | 'generation' | 'support',
     /** The provider's LlmError / EmbeddingError: fixed message and safe metadata only. */
     readonly providerError: LlmError | EmbeddingError,
   ) {
@@ -137,10 +139,17 @@ function chunkMeta(search: HybridSearchResult): Record<string, unknown>[] {
   }));
 }
 
+/**
+ * Progress callback: called when a stage starts. Stage names only; no answer text is ever
+ * reported before support checking has finished and the exchange has been saved.
+ */
+export type ProgressListener = (stage: AskStage) => void;
+
 export async function answerQuestion(
   deps: AnswerDeps,
   input: { conversationId: string | null; question: string },
   signal?: AbortSignal,
+  onProgress?: ProgressListener,
 ): Promise<SavedExchange> {
   const started = Date.now();
   const { config, llm, embedder } = deps;
@@ -155,6 +164,9 @@ export async function answerQuestion(
     };
   });
   if (!pre) throw new ConversationNotFoundError();
+  const progress = (stage: AskStage): void => {
+    if (!signal?.aborted) onProgress?.(stage);
+  };
 
   const meta: Record<string, unknown> = {
     v: 1,
@@ -172,6 +184,7 @@ export async function answerQuestion(
       outcome: 'not_found',
       content: withNote(NO_DOCUMENTS_MESSAGE),
       missing: [],
+      removedClaims: 0,
       citations: [],
       retrievalMeta: { ...meta, earlyExit: 'no_documents' },
     };
@@ -180,6 +193,7 @@ export async function answerQuestion(
     let standalone: string | null = null;
     let rewrite: Rewrite = 'none';
     if (pre.history.length > 0) {
+      progress('rewriting');
       const res = await call(
         'rewrite',
         () => llm.rewriteQuery({ history: pre.history, question }, signal ? { signal } : {}),
@@ -197,6 +211,7 @@ export async function answerQuestion(
     meta.historyTurns = pre.history.length;
 
     // Step 3: query embedding.
+    progress('searching');
     const vector = await call(
       'embedding',
       () => embedder.embedQuery(searchText, signal ? { signal } : {}),
@@ -237,6 +252,7 @@ export async function answerQuestion(
         outcome: 'not_found',
         content: withNote(NOT_FOUND_MESSAGE),
         missing: [],
+        removedClaims: 0,
         citations: [],
         retrievalMeta: { ...meta, earlyExit: nothing ? 'low_scores' : 'no_context' },
       };
@@ -246,6 +262,7 @@ export async function answerQuestion(
       meta.contextTokensEstimate = context.estimatedTokens;
 
       // Step 6: generation with search_result blocks and native citations.
+      progress('generating');
       const gen = await generate(deps, context.passages, question, standalone, signal);
       meta.answeredBy = gen.last.model;
       meta.stopReason = gen.last.stopReason;
@@ -256,6 +273,7 @@ export async function answerQuestion(
           outcome: 'error',
           content: REFUSAL_MESSAGE,
           missing: [],
+          removedClaims: 0,
           citations: [],
           retrievalMeta: meta,
         };
@@ -264,6 +282,7 @@ export async function answerQuestion(
           outcome: 'error',
           content: ERROR_MESSAGE,
           missing: [],
+          removedClaims: 0,
           citations: [],
           retrievalMeta: meta,
         };
@@ -276,28 +295,56 @@ export async function answerQuestion(
             outcome: 'not_found',
             content: withNote(NOT_FOUND_MESSAGE),
             missing: p.missing,
-            citations: [],
-            retrievalMeta: meta,
-          };
-        } else if (p.citations.length === 0 || p.body.length === 0) {
-          // An answer with no valid citation is not shown as an answer: nothing in it could be
-          // traced to the documents. (Per-sentence removal of uncited claims is M5.)
-          meta.uncitedAnswerSuppressed = true;
-          draft = {
-            outcome: 'not_found',
-            content: withNote(NOT_FOUND_MESSAGE),
-            missing: p.missing,
+            removedClaims: 0,
             citations: [],
             retrievalMeta: meta,
           };
         } else {
-          draft = {
-            outcome: p.status,
-            content: withNote(p.body),
-            missing: p.missing,
-            citations: p.citations,
-            retrievalMeta: meta,
-          };
+          // Step 8: every sentence is checked against the excerpts it cites.
+          progress('checking');
+          const checked = await checkSupport(
+            {
+              llm,
+              call: (fn) => call('support', fn, signal),
+            },
+            { question, parsed: p, passages: context.passages },
+            signal ? { signal } : {},
+          );
+          meta.support = { ...checked.stats };
+          // No valid citation anywhere: nothing in the draft could be traced to the documents.
+          if (p.citations.length === 0) meta.uncitedAnswerSuppressed = true;
+          if (checked.kind === 'unusable') {
+            // The answer could not be checked: it is not shown (fail closed).
+            meta.supportCheck = 'unusable';
+            meta.supportAttempts = checked.attempts;
+            draft = {
+              outcome: 'error',
+              content: ERROR_MESSAGE,
+              missing: [],
+              removedClaims: 0,
+              citations: [],
+              retrievalMeta: meta,
+            };
+          } else if (checked.status === 'not_found') {
+            // Nothing the documents support is left: "not found", never the unchecked draft.
+            draft = {
+              outcome: 'not_found',
+              content: withNote(NOT_FOUND_MESSAGE),
+              missing: p.missing,
+              removedClaims: checked.removed,
+              citations: [],
+              retrievalMeta: meta,
+            };
+          } else {
+            draft = {
+              outcome: checked.status,
+              content: withNote(checked.body),
+              missing: p.missing,
+              removedClaims: checked.removed,
+              citations: checked.citations,
+              retrievalMeta: meta,
+            };
+          }
         }
       }
     }
@@ -305,6 +352,7 @@ export async function answerQuestion(
 
   signal?.throwIfAborted();
   // Step 9: question, answer and citations in one transaction, with the save-time check.
+  progress('saving');
   const saved = await deps.withUser((tx) => saveExchange(tx, conversationId, question, draft));
   if (!saved) throw new ConversationNotFoundError();
 
@@ -314,6 +362,7 @@ export async function answerQuestion(
       messageId: saved.answer.id,
       outcome: saved.answer.outcome,
       citations: saved.answer.citations.length,
+      removedClaims: saved.answer.removedClaimsCount,
       ms: Date.now() - started,
     },
     'question answered',

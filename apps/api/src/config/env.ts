@@ -187,6 +187,8 @@ export const chatEnvSchema = z.object({
   LLM_MODEL: z.string().min(1).default('claude-opus-5-5'),
   LLM_ANSWER_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
   LLM_REWRITE_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low'),
+  /** Effort of the automated support check (PLAN.md §12 step 8). */
+  LLM_SUPPORT_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low'),
   /** Server-side refusal fallback (`fallbacks: "default"`, beta). `off` sends no fallbacks. */
   LLM_REFUSAL_FALLBACK: z.enum(['default', 'off']).default('default'),
   LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1024).max(64_000).default(16_000),

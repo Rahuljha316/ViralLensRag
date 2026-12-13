@@ -270,6 +270,7 @@ describe('HTTP error paths', () => {
       model: 'claude-opus-5-5',
       answerEffort: 'medium',
       rewriteEffort: 'low',
+      supportEffort: 'low',
       refusalFallback: false,
       maxOutputTokens: 1000,
       timeoutMs: 5000,

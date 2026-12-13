@@ -9,6 +9,7 @@ export function createLlmProvider(env: ChatEnv): LlmProvider {
     model: env.LLM_MODEL,
     answerEffort: env.LLM_ANSWER_EFFORT,
     rewriteEffort: env.LLM_REWRITE_EFFORT,
+    supportEffort: env.LLM_SUPPORT_EFFORT,
     refusalFallback: env.LLM_REFUSAL_FALLBACK === 'default',
     maxOutputTokens: env.LLM_MAX_OUTPUT_TOKENS,
     timeoutMs: env.LLM_TIMEOUT_SECONDS * 1000,

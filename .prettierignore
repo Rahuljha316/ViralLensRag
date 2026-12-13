@@ -6,3 +6,4 @@ coverage
 *.pdf
 *.html
 PLAN.md
+next-env.d.ts

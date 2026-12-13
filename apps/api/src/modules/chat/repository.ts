@@ -137,6 +137,8 @@ export interface AnswerDraft {
   outcome: Exclude<MessageOutcome, 'redacted'>;
   content: string;
   missing: string[];
+  /** Statements removed by support checking (PLAN.md §12 step 8). */
+  removedClaims: number;
   citations: MappedCitation[];
   /** Ids and scores only: never text (PLAN.md §5). */
   retrievalMeta: Record<string, unknown> | null;
@@ -234,6 +236,7 @@ export async function saveExchange(
         redactionReason: stale.reason,
         content: redactionNotice(stale.reason, stale.title),
         missing: [] as string[],
+        removedClaims: 0,
         citations: [] as MappedCitation[],
         retrievalMeta: null,
       }
@@ -249,8 +252,8 @@ export async function saveExchange(
   const a = await client.query<{ id: string; created_at: Date }>(
     `INSERT INTO public.messages
        (conversation_id, user_id, role, content, outcome, redaction_reason, missing_info,
-        retrieval_meta, created_at)
-     VALUES ($1, $2, 'assistant', $3, $4, $5, $6::text[], $7::jsonb, clock_timestamp())
+        removed_claims_count, retrieval_meta, created_at)
+     VALUES ($1, $2, 'assistant', $3, $4, $5, $6::text[], $7, $8::jsonb, clock_timestamp())
      RETURNING id, created_at`,
     [
       convId,
@@ -259,6 +262,7 @@ export async function saveExchange(
       final.outcome,
       final.redactionReason,
       final.missing,
+      final.removedClaims,
       final.retrievalMeta === null ? null : JSON.stringify(final.retrievalMeta),
     ],
   );
@@ -315,6 +319,7 @@ export async function saveExchange(
       outcome: null,
       redactionReason: null,
       missingInfo: [],
+      removedClaimsCount: 0,
       citations: [],
       createdAt: iso(qRow.created_at),
     },
@@ -325,6 +330,7 @@ export async function saveExchange(
       outcome: final.outcome,
       redactionReason: final.redactionReason,
       missingInfo: final.missing,
+      removedClaimsCount: final.removedClaims,
       citations,
       createdAt: iso(aRow.created_at),
     },
@@ -354,9 +360,11 @@ export async function listMessages(tx: UserTx, conversationId: string): Promise<
     outcome: MessageOutcome | null;
     redaction_reason: 'source_deleted' | 'source_replaced' | null;
     missing_info: string[];
+    removed_claims_count: number;
     created_at: Date;
   }>(
-    `SELECT id, role, content, outcome, redaction_reason, missing_info, created_at
+    `SELECT id, role, content, outcome, redaction_reason, missing_info, removed_claims_count,
+            created_at
        FROM public.messages
       WHERE conversation_id = $1 AND user_id = $2
       ORDER BY created_at, CASE role WHEN 'user' THEN 0 ELSE 1 END, id`,
@@ -405,6 +413,7 @@ export async function listMessages(tx: UserTx, conversationId: string): Promise<
     outcome: r.outcome,
     redactionReason: r.redaction_reason,
     missingInfo: r.missing_info,
+    removedClaimsCount: r.removed_claims_count,
     citations: byMessage.get(r.id) ?? [],
     createdAt: iso(r.created_at),
   }));

@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 antialiased;
+}
+
+/* Markdown inside answers: lists and tables (remark-gfm) need a little structure. */
+.answer-text ul {
+  @apply list-disc pl-5;
+}
+.answer-text ol {
+  @apply list-decimal pl-5;
+}
+.answer-text table {
+  @apply my-2 border-collapse text-sm;
+}
+.answer-text th,
+.answer-text td {
+  @apply border border-slate-300 px-2 py-1 text-left;
+}
+.answer-text code {
+  @apply rounded bg-slate-100 px-1;
+}
