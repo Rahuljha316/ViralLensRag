@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it, vi } from 'vitest';
 import { makeQueryClient } from '../src/app/providers';
 import { UserMessageView } from '../src/components/chat/MessageView';
+import { DATA_USE_NOTICE } from '../src/components/DataUseNotice';
 import { DocumentsView } from '../src/components/documents/DocumentsView';
 import { jsonResponse, message } from './fixtures';
 
@@ -138,5 +139,20 @@ describe('redacted questions', () => {
     );
     const p = screen.getByText(/This question quoted text/);
     expect(p.getAttribute('data-redacted')).toBe('question');
+  });
+});
+
+describe('third-party processing disclosure (M8)', () => {
+  it('tells the user, next to the upload control, which providers receive document text', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse(200, list([doc])))),
+    );
+    renderDocuments();
+    await screen.findByText('Handbook');
+    const notice = screen.getByText(/text from your documents is sent to Voyage AI/);
+    expect(notice.textContent).toContain(DATA_USE_NOTICE);
+    expect(notice.textContent).toContain('Gemini');
+    expect(notice.textContent).toContain('OpenAI only if Gemini is unavailable');
   });
 });

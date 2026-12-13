@@ -8,6 +8,7 @@
     "pnpm": ">=10"
   },
   "scripts": {
+    "dev": "node scripts/dev.mjs",
     "db:up": "node scripts/ensure-env.mjs && docker compose -f docker-compose.db.yml up -d --wait",
     "db:down": "docker compose -f docker-compose.db.yml down",
     "db:destroy": "docker compose -f docker-compose.db.yml down -v",
@@ -24,6 +25,7 @@
     "smoke:llm": "pnpm --filter @app/api smoke:llm",
     "eval": "pnpm --filter @app/api eval",
     "eval:live": "pnpm --filter @app/api eval:live",
+    "demo:pdfs": "pnpm --filter @app/api demo:pdfs",
     "dev:web": "pnpm --filter @app/web dev"
   },
   "devDependencies": {

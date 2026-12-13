@@ -1,8 +1,8 @@
 # ViralLens "Chat With Your Documents": Implementation Plan
 
-Status: **approved architecture, not yet implemented.**
+Status: **implemented through M8** (see the milestone table, section 17).
 Source of truth for requirements: `ViralLens_Take-Home__Chat_With_Your_Documents.pdf`.
-This document records every agreed decision and the milestone plan. No code exists yet.
+This document records every agreed decision and the milestone plan.
 
 ---
 
@@ -382,10 +382,10 @@ No retention, training or deletion claims about any provider appear anywhere unt
 │     ├─ src/storage/         StorageAdapter.ts, LocalDiskStorage.ts, keys.ts
 │     └─ test/                rls/ isolation/ storage/ ingestion/ versioning/ deletion/ citations/
 ├─ packages/shared/           zod DTOs
-├─ eval/                      questions.json, run-eval.ts
-├─ docs/                      ai-setup.md, ai-mistakes.md
+├─ apps/api/eval/             dataset.json, runner, scoring, results/ (M7; inside the API package so it can drive the real app)
+├─ docs/                      ai-setup.md, ai-mistakes.md, demo-script.md
 ├─ docker-compose.db.yml      database-only container
-├─ CLAUDE.md · README.md · PLAN.md · .env.example · .nvmrc · package.json
+├─ README.md · PLAN.md · .env.example · .nvmrc · package.json
 ```
 
 ---
@@ -422,6 +422,11 @@ No retention, training or deletion claims about any provider appear anywhere unt
 | M6 | Replacement and deletion with redaction, reconciliation, full isolation suite | 1.5 h |
 | M7 | Evaluation (~20 questions), tuning | 2 h |
 | M8 | README, disclosure (after V1), AI setup notes, demo video | 3 h |
+
+### M7 and M8 notes
+
+- **M7 evaluation** (`apps/api/eval/`, results in `apps/api/eval/README.md`): 22 cases / 26 questions over the fixture PDFs and two generated PDFs; deterministic scoring (retrieval recall@k and MRR against evidence-anchored chunks, citation validity at block level, citation precision, abstention, required facts, lifecycle). Mocked run (lexical hashing embedder, extractive oracle) is part of `pnpm test` and validates dataset and pipeline only. Live run: `pnpm eval:live` (Voyage + Gemini; `--embedder=lexical` for Gemini only). The live run found that the lexical support check turned "thousand" in "2,602 thousand euros" into the number 1000 (fixed: scale words are checked as units; the answer prompt asks to cite a figure's unit), and rejected a sentence naming a number that appears only in the cited document's title (fixed: title numbers count, as title names already did).
+- **M8**: README rewritten for submission, `docs/ai-setup.md`, `docs/demo-script.md`, one-command `pnpm dev` (`scripts/dev.mjs`, no new dependency), `pnpm demo:pdfs`, the data-use notice in the UI (signup and upload). Not done: deployment, demo video, Voyage terms (V1).
 
 Cut order if behind: evaluation to 10 questions → query rewrite → LLM support check (keep lexical check, label "support not automatically checked").
 Never cut: RLS and tests, transactional enqueue, activation and deletion with redaction, abstention, citation mapping.
@@ -466,7 +471,7 @@ Never cut: RLS and tests, transactional enqueue, activation and deletion with re
 
 | # | Item | When |
 |---|---|---|
-| V1 | Current Voyage, Gemini API and OpenAI retention and training terms (record URL and date; Gemini and OpenAI done 2026-12-13, see README) | Before any disclosure text ships (M8) |
+| V1 | Current Voyage, Gemini API and OpenAI retention and training terms (record URL and date; Gemini and OpenAI done 2026-12-13, see README; **Voyage still unverified**, stated as such in the README) | Before any disclosure text ships (M8) |
 | V2 | Foreign-key cascades under FORCE RLS; fallback is explicit ordered deletes | M0 |
 | V3 | SECURITY DEFINER functions are governed by `TO app_auth` / `TO app_maint` policies under FORCE RLS | M0 |
 | V4 | Exact column grants for `app_auth`, `app_maint`, `app_runtime` | M0 |

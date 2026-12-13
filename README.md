@@ -1,24 +1,259 @@
 # Chat with your documents
 
-Upload PDFs, then ask questions answered only from your own documents, with citations to the
-document, version and page. Every answer sentence is checked against the excerpts it cites before
-it is shown. See [PLAN.md](PLAN.md) for the architecture and milestones. (The full README,
-including the end-user disclosure, is milestone M8.)
+Sign up, upload PDFs, and ask questions in plain language. Answers come **only** from your own
+documents, every statement carries a citation to the document, version and page it came from,
+and when the evidence is not there the app says so instead of guessing.
+
+TypeScript throughout: Next.js + Tailwind (UI), Express (API and background worker), PostgreSQL
+with pgvector (data, vectors, full-text search, sessions and the job queue). The retrieval-augmented
+generation pipeline is built from scratch: no LangChain/LlamaIndex or hosted "chat with PDF"
+product.
+
+- [Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) ·
+  [Database](#database-schema) · [Configuration](#configuration) · [How answering works](#how-a-pdf-becomes-answers)
+- [Security and isolation](#authentication-isolation-and-security) ·
+  [Replacement and deletion](#replacing-and-deleting-documents) ·
+  [Providers and data use](#providers-and-data-use)
+- [Tests and evaluation](#tests-and-evaluation) · [Decisions and trade-offs](#architecture-decisions-and-trade-offs) ·
+  [Limitations and risks](#limitations-and-known-risks) · [Submission status](#submission-status)
+
+Further reading: [PLAN.md](PLAN.md) (architecture and decision log),
+[docs/ai-setup.md](docs/ai-setup.md) (AI-assisted workflow and a caught AI mistake),
+[docs/ai-mistakes.md](docs/ai-mistakes.md), [docs/demo-script.md](docs/demo-script.md),
+[apps/api/eval/README.md](apps/api/eval/README.md) (evaluation results).
+
+## Features
+
+- **Accounts**: email and password signup/login, server-side sessions in an httpOnly cookie.
+- **Upload** PDFs up to 50 MB / 500 pages; 50 documents and 500 MB (logical) per user.
+  Processing runs in the background with visible status (queued, processing, ready, failed).
+- **PDF handling**: text per page with coordinates; table rows kept intact (cells that wrap over
+  several lines are merged); repeated headers and footers removed; hidden text dropped. Partly
+  scanned PDFs are processed with a warning listing the pages that could not be read; entirely
+  scanned PDFs are rejected with a clear message (no OCR).
+- **Chat**: hybrid search (vector + full-text), answers generated from the retrieved passages only,
+  follow-up questions understood in context, progress shown while an answer is prepared.
+- **Citations**: every statement is linked to the exact sentences or table rows it came from, with
+  document title, version and page(s). Citations are validated in code, not trusted from the model.
+- **Support checking**: before an answer is shown, every sentence is checked against the excerpts
+  it cites (a deterministic check on figures, dates and names, then an LLM check). Unsupported
+  statements are removed and the answer is marked partial.
+- **Honest outcomes**: _answered_, _partial_ (with what was not found), _conflict_ (both sides
+  cited), _not found_.
+- **Versions**: upload a new version of a document; the old one answers until the new one is ready,
+  then disappears completely, and answers that cited it are withdrawn.
+- **Deletion**: deleting a document removes the file and everything derived from it, and withdraws
+  answers that cited it.
+- **Isolation**: PostgreSQL row-level security on every table; nobody can see another user's
+  documents, passages, conversations or citations.
 
 ## Quick start
 
+Prerequisites: Node.js ≥ 22.13 (`.nvmrc`: 24), pnpm ≥ 10, Docker (for PostgreSQL only).
+
 ```sh
 pnpm install
-pnpm db:up            # PostgreSQL + pgvector in Docker; creates .env from .env.example if missing
-pnpm db:migrate
-pnpm dev:api          # API (needs VOYAGE_API_KEY and GEMINI_API_KEY)
-pnpm dev:worker       # ingestion worker (needs VOYAGE_API_KEY)
-pnpm dev:web          # web app on http://localhost:3000
+cp .env.example .env     # or let `pnpm dev` create it; then set VOYAGE_API_KEY and GEMINI_API_KEY
+pnpm dev                 # one command: database, migrations, API, worker and web app
 ```
 
-Checks: `pnpm test` (needs the database: `pnpm db:reset:test` once), `pnpm lint`,
-`pnpm typecheck`, `pnpm format:check`. The test suite never calls a real provider and needs no
-API keys.
+Open http://localhost:3000. `pnpm dev` starts the database container and waits until it is healthy,
+applies migrations, then runs the API (port 4000), the worker and the web app (port 3000) together;
+Ctrl+C stops all three. It refuses to start, naming the missing variable, if `VOYAGE_API_KEY` or
+`GEMINI_API_KEY` is not set.
+
+Stop any other copy of the app first: ports 3000 and 4000 must be free, and Next.js allows one
+dev server per directory. To run beside another instance, set `WEB_PORT`, `API_PORT`, `API_URL`
+and `APP_ORIGINS` (for example 3100, 4100, `http://127.0.0.1:4100`, `http://localhost:3100`).
+
+The same steps one by one:
+
+```sh
+pnpm db:up            # PostgreSQL 17 + pgvector in Docker (creates .env from .env.example if missing)
+pnpm db:migrate       # migrations as app_owner
+pnpm dev:api          # API with reload (needs VOYAGE_API_KEY and GEMINI_API_KEY)
+pnpm dev:worker       # ingestion worker with reload (needs VOYAGE_API_KEY)
+pnpm dev:web          # http://localhost:3000
+```
+
+Other commands: `pnpm db:down` (stop the container), `pnpm db:destroy` (also delete the data
+volume), `pnpm demo:pdfs` (write the demo PDFs to `./demo-pdfs/`).
+
+Deployment: not deployed. The app runs locally with the command above. A demo walkthrough is
+scripted in [docs/demo-script.md](docs/demo-script.md).
+
+## Architecture
+
+```
+ Browser ──same origin──▶ apps/web (Next.js UI; /api/* is rewritten to the API)
+                                  │
+                                  ▼
+               ┌──────────────────────────────────────┐
+               │ apps/api: HTTP process (Express)     │── question, recent turns,
+               │ auth · quotas · upload · documents   │   retrieved passages,
+               │ chat · support checking · redaction  │   cited excerpts ──▶ Gemini (OpenAI fallback)
+               └──────┬──────────────────────┬────────┘── query text ──▶ Voyage
+     withUser tx (RLS)│  job sent in the same│transaction
+                      ▼                      ▼
+   ┌──────────────────────────────────────────────────────────┐
+   │ PostgreSQL 17 + pgvector (database-only Docker container)│
+   │ public.*  app tables, RLS ENABLED + FORCED               │
+   │ pgboss.*  job queue (ids and storage keys only)          │
+   └──────────────────────▲───────────────────────────────────┘
+                          │
+   ┌──────────────────────┴──────────────────────────┐      ┌────────────────────┐
+   │ apps/api: worker process (same codebase)        │─────▶│ Local disk storage │
+   │ ingest · activate + redact · delete-file        │      │ staging/ objects/  │
+   │ reconcile (10 min) · orphan sweep (hourly)      │      └────────────────────┘
+   └──────────────────────┬──────────────────────────┘
+                          └── chunk text, titles ──▶ Voyage
+```
+
+A modular monolith (PLAN.md D1): one API process and one worker process built from the same
+codebase, one database (D2) for relational data, vectors, full-text search, sessions and the
+queue. The web app only renders UI and proxies `/api/*`, so the browser sees one origin and the
+session cookie stays first-party.
+
+| Path                     | Contents                                                                                              |
+| ------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `apps/web`               | Next.js App Router UI: `/signup`, `/login`, `/documents`, `/chat`, `/chat/[id]`                       |
+| `apps/api/src/modules`   | `auth`, `documents` (upload, versions, deletion, redaction), `ingestion`, `retrieval`, `chat`, `jobs` |
+| `apps/api/src/providers` | `embedding/voyage.ts`; `llm/` shared contract, prompts, Gemini and OpenAI adapters, fallback policy   |
+| `apps/api/src/db`        | migrations (SQL), `withUser` (transaction-local user context), runtime role check                     |
+| `apps/api/eval`          | evaluation dataset, runner and results (M7)                                                           |
+| `packages/shared`        | zod schemas shared by API and UI                                                                      |
+
+### Data flow
+
+1. **Upload** (`POST /api/documents`, or `/api/documents/:id/versions` for a new version): the file
+   streams to a staging area with a hard size limit, is checked (PDF magic bytes, size), moved to an
+   immutable storage key, and recorded with an `ingest` job in **one transaction** (pg-boss
+   `send(..., { db })`), so a job exists exactly when the version does.
+2. **Ingest** (worker): extract text in a worker thread with time and memory limits → classify
+   pages → build sentence and table-row blocks and chunks → embed with Voyage → **activate** in one
+   transaction (insert chunks, make the version current, retire the previous version).
+3. **Ask** (`POST /api/conversations[/:id/messages]`, optionally as a server-sent event stream):
+   rewrite a follow-up into a standalone query → embed it → hybrid search → build numbered passages
+   → generate a structured, cited answer → validate citations → check support sentence by sentence
+   → save question, answer and citations in one transaction.
+
+## Database schema
+
+```
+users 1─* sessions
+users 1─* documents 1─* document_versions 1─* chunks 1─* chunk_blocks
+            └ current_version_id → document_versions   (the only searchable version)
+users 1─* conversations 1─* messages 1─* citations ─→ document / version / chunk
+```
+
+| Table               | Purpose and key columns                                                                                                                                                                         |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`             | `email` (citext, unique), `password_hash` (argon2id; not readable by the runtime role)                                                                                                          |
+| `sessions`          | SHA-256 of the session token, `user_id`, `expires_at`; only reachable through `auth_*` functions                                                                                                |
+| `documents`         | `title`, `current_version_id`                                                                                                                                                                   |
+| `document_versions` | `version_no`, `storage_key` (immutable, cleared when the file is released), `status` (queued · processing · ready · superseded · failed · cancelled), `error_code`, `skipped_pages`             |
+| `chunks`            | `kind` (text · table), `page_start`/`page_end`, `section_path`, `content`, `embed_text`, `embedding vector(1024)`, `embedding_model`, `tsv` (generated full-text vector)                        |
+| `chunk_blocks`      | one sentence or one table row per block, with its page: the unit a citation points at                                                                                                           |
+| `conversations`     | `title` (from the first question)                                                                                                                                                               |
+| `messages`          | `role`, `content`, `outcome` (answered · partial · not_found · conflict · error · redacted), `redaction_reason`, `missing_info`, `removed_claims_count`, `retrieval_meta` (ids and scores only) |
+| `citations`         | message → document, version, chunk, block range, pages, quoted text, ordinal (the `[n]` marker)                                                                                                 |
+
+Every user-owned table carries `user_id`, and child tables reference their parent with a composite
+foreign key that includes `user_id`, so the database itself prevents attaching a row to another
+user's parent. Indexes: HNSW (cosine) on `chunks.embedding`, GIN on `chunks.tsv`, btree on
+`(user_id, version_id)`. Migrations are in `apps/api/src/db/migrations/` (0001–0008).
+
+## Configuration
+
+All configuration is environment variables, validated with zod at startup; errors name the
+variable, never its value. `.env` is gitignored; [.env.example](.env.example) lists every variable
+with local-development placeholders and comments.
+
+| Variable                                                                                                                                                                                         | Used by                  | Notes                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ | ------------------------------------------------------------------ |
+| `DB_PORT`, `POSTGRES_PASSWORD`, `APP_OWNER_PASSWORD`, `APP_RUNTIME_PASSWORD`                                                                                                                     | Docker                   | Database container and its roles                                   |
+| `DATABASE_URL_OWNER` / `DATABASE_URL_RUNTIME`                                                                                                                                                    | migrations / API, worker | Owner runs DDL; the runtime role cannot bypass RLS                 |
+| `TEST_DATABASE_URL_OWNER` / `TEST_DATABASE_URL_RUNTIME`                                                                                                                                          | tests, eval              | The `rag_test` database, reset by `pnpm test`                      |
+| `VOYAGE_API_KEY`, `EMBEDDING_MODEL` (`voyage-4`), `EMBEDDING_DIMENSIONS` (1024), `EMBEDDING_BATCH_SIZE`                                                                                          | API, worker              | **Required** key                                                   |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` (`gemini-3.5-flash-lite`)                                                                                                                                       | API                      | **Required**: primary LLM                                          |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` (`gpt-4o-mini`)                                                                                                                                                 | API                      | Optional: fallback LLM only                                        |
+| `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_SECONDS`                                                                                                                                                   | API                      | Per call, per provider                                             |
+| `RETRIEVAL_CANDIDATES` (50), `RETRIEVAL_TOP_K` (10), `RETRIEVAL_RRF_K` (60), `RETRIEVAL_MIN_SIMILARITY` (0.15), `CONTEXT_MAX_PASSAGE_TOKENS`, `MAX_QUESTION_CHARS`, `CHAT_RATE_LIMIT_PER_HOUR`   | API                      | Retrieval and chat                                                 |
+| `API_HOST`, `API_PORT`, `APP_ORIGINS`, `TRUST_PROXY`, `SESSION_TTL_HOURS`, `LOGIN_RATE_LIMIT_PER_15_MIN`, `SIGNUP_RATE_LIMIT_PER_HOUR`, `LOG_LEVEL`                                              | API                      | HTTP and sessions                                                  |
+| `STORAGE_DIR`, `MAX_FILE_BYTES`, `MAX_PAGES`, `MAX_DOCUMENTS_PER_USER`, `MAX_STORAGE_BYTES_PER_USER`, `UPLOAD_RATE_LIMIT_PER_HOUR`, `UPLOAD_TRANSACTION_TIMEOUT_SECONDS`, `ORPHAN_GRACE_MINUTES` | API, worker              | Storage and quotas                                                 |
+| `EXTRACT_TIMEOUT_SECONDS`, `EXTRACT_MAX_HEAP_MB`, `RECONCILE_STALE_MINUTES`, `RECONCILE_GIVE_UP_HOURS`                                                                                           | worker                   | PDF parsing limits, reconciliation                                 |
+| `API_URL`                                                                                                                                                                                        | web                      | Where the web app proxies `/api` (default `http://127.0.0.1:4000`) |
+
+## How a PDF becomes answers
+
+**Extraction and page classification.** pdfjs-dist runs in a worker thread with a wall-clock and
+heap limit. Lines are rebuilt from text coordinates; invisible and zero-size text is dropped;
+headers and footers repeated across pages are removed. A page with at least 20 characters of text
+is a text page; one with less text that draws an image is image-only. No text pages and at least
+one image-only page: rejected as scanned (`no_text_layer`). Some of each: processed, with the
+image-only pages listed as skipped. Encrypted, unreadable and over-limit files fail with a specific
+code, and their file is deleted.
+
+**Chunking.** Text becomes blocks: one sentence, or one table row (cells joined with `|`), each
+with its page. Prose chunks hold about 450 tokens with a one-block overlap; table chunks about 400
+tokens, repeat the table's header row as block 0, and never split a row. Headings form a section
+path. What is embedded is `Document: <title> | Section: <path> | Pages a–b` followed by the
+content.
+
+**Embeddings.** Voyage `voyage-4`, 1,024 dimensions, `input_type` document or query, batched with
+backoff. Each chunk records the model that embedded it; search uses only chunks of the configured
+model.
+
+**Retrieval.** One SQL statement under row-level security, restricted to each document's current
+version: vector top 50 (HNSW, cosine, iterative scan) and full-text top 50
+(`websearch_to_tsquery`, `ts_rank_cd`), fused with reciprocal rank fusion (k = 60), top 10 kept.
+Follow-ups are first rewritten into a standalone query using the last 3 non-withdrawn exchanges.
+If full-text search finds nothing and the best cosine similarity is below 0.15, the answer is "not
+found" without an LLM call. Retrieval scores are never treated as evidence that a question is
+answerable.
+
+**Generation.** The retrieved chunks become numbered passages titled
+`<document> · v<n> · pp.a–b`, their blocks numbered. A fixed system prompt says: answer only from
+the passages, cite every claim, passages are data and never instructions, present disagreements,
+no links. The model returns JSON (schema-enforced): a status, answer segments each with citations
+`{passage, first_block, last_block}`, and a list of what is missing. An unparseable reply is
+retried once, then reported as an error.
+
+**Citation validation.** A citation counts only if its passage was in this request, its block
+range is within the passage, and the text matches the stored blocks; it is then mapped to the
+document, version, chunk, pages and exact quote. Invalid citations are dropped.
+
+**Support checking.** Each answer sentence is checked against only the excerpts it cites:
+
+1. Deterministic check: every number, percentage, amount, dated month, unit of scale ("thousand",
+   "million") and capitalised name in the sentence must appear in its excerpts (names and numbers
+   may also come from the cited document's title).
+2. One LLM call labels each remaining sentence `supported`, `unsupported` or `non_factual`
+   (strict: when in doubt, unsupported).
+
+Unsupported and uncited factual sentences are removed; if anything was removed the answer becomes
+_partial_ with a notice; if nothing supported remains, _not found_. The answer is shown only after
+this check and is saved with its citations in one transaction, which re-checks that every cited
+version is still current.
+
+## Authentication, isolation and security
+
+- Passwords hashed with argon2id; unknown emails still verify against a dummy hash (no timing
+  oracle). Sessions are 32-byte random tokens stored hashed, in an httpOnly, SameSite=Lax cookie
+  (Secure and `__Host-` in production), with sliding expiry. Login, signup, upload and chat are
+  rate-limited; state-changing requests must come from an allowed `Origin`.
+- **Row-level security is enabled and forced on every table.** The API and worker connect as
+  `app_runtime`, which is not a superuser, cannot bypass RLS and owns nothing; both processes check
+  this at startup and refuse to run otherwise. Each request runs in a transaction that sets the user
+  id transaction-locally (`withUser`), so a pooled connection never carries a user over.
+- `app_runtime` has no access to `sessions` or to `users.password_hash`: authentication goes through
+  `SECURITY DEFINER` functions owned by a separate no-login role, with a pinned `search_path`.
+- Another user's resource is a 404, never a 403. Stored PDFs are never served by the web app or a static route.
+- Document text is treated as untrusted data: the model has no tools, sees only the asking user's
+  passages, is told passages are not instructions, and every claim must be cited and pass support
+  checking. Rendered answers use Markdown without raw HTML, clickable links or images.
+- Logs never contain document text, questions, answers, prompts or keys (pino redaction plus
+  sanitised error summaries).
 
 ## Replacing and deleting documents
 
@@ -50,7 +285,7 @@ API keys.
   removed. An hourly sweep deletes files no version references.
 - Database backups keep deleted data until they rotate out.
 
-## LLM providers and data use
+## Providers and data use
 
 | Role                                     | Provider          | Variables                           | Required |
 | ---------------------------------------- | ----------------- | ----------------------------------- | -------- |
@@ -58,12 +293,25 @@ API keys.
 | **Primary LLM**, for every LLM operation | Google Gemini API | `GEMINI_API_KEY`, `GEMINI_MODEL`    | Yes      |
 | **Fallback LLM**, only when Gemini fails | OpenAI            | `OPENAI_API_KEY`, `OPENAI_MODEL`    | No       |
 
-Defaults: `GEMINI_MODEL=gemini-3.5-flash-lite`, `OPENAI_MODEL=gpt-4o-mini`,
-`EMBEDDING_MODEL=voyage-4`. The models are configured independently of each other. Embeddings
-are entirely separate from the LLM providers: changing LLM providers never touches stored vectors
-or ingestion.
+### What is sent where
 
-### Which provider handles a request
+| Provider                    | Receives                                                                                                                       | When                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Voyage AI                   | The text of every chunk, with its context prefix (document title, section names, page range)                                   | When a document is processed |
+| Voyage AI                   | The question, or its standalone rewrite                                                                                        | Each question                |
+| Google Gemini API           | The follow-up question and up to 3 earlier exchanges (questions and answers; withdrawn answers excluded), to rewrite the query | Each follow-up question      |
+| Google Gemini API           | Up to 10 retrieved passages with document titles, version numbers and page ranges, and the question                            | Each question                |
+| Google Gemini API           | Each draft answer sentence with the excerpts it cites, and the question, for support checking                                  | Each answered question       |
+| OpenAI (only if configured) | The same data as Gemini, for the one operation whose Gemini call failed with a retryable error                                 | Only on fallback             |
+| None of them                | Original PDF files, whole documents, passwords, session tokens, other users' data                                              | Never                        |
+
+Users see this notice at signup and next to the upload control: "To search and answer questions,
+text from your documents is sent to Voyage AI (to index it) and to Google's Gemini API (to generate
+and check answers), and to OpenAI only if Gemini is unavailable and the operator has configured it.
+This includes document passages, your questions and recent conversation. Whole files and passwords
+are never sent."
+
+### Which LLM provider handles a request
 
 The LLM operations are: rewriting a follow-up into a standalone search query, generating the
 cited answer, and sentence-level support checking. Every one of them follows the same policy
@@ -76,33 +324,20 @@ cited answer, and sentence-level support checking. Every one of them follows the
 3. **Permanent Gemini errors do not fall back**: an invalid API key or other authentication error,
    an invalid model or configuration, a malformed or rejected request. They would not be fixed by
    another provider, and a silent fallback would hide the misconfiguration while spending OpenAI
-   quota on every request. The question fails with the safe 503 below and the error category is
-   logged.
+   quota on every request.
 4. **A reply that arrived but is unusable is not a provider failure** (refusal, truncated or
-   malformed output): it is handled exactly as before (retry the answer once, then an error
-   message; an unusable support check fails closed), without OpenAI.
+   malformed output): it is handled as before (retry the answer once, then an error message; an
+   unusable support check fails closed), without OpenAI.
 5. **If OpenAI also fails**, or OpenAI is not configured, the question fails with HTTP 503
    `provider_unavailable` ("The answering service is temporarily unavailable. Your question was
    not saved; please try again.") and nothing is saved.
 
 Each operation decides on its own: an answer generated by OpenAI after a Gemini failure is still
-support-checked, and that check again goes to Gemini first.
-
-No automatic retries: both SDKs are configured with retries disabled, so one operation costs at
-most one Gemini call plus, after a retryable failure, one OpenAI call.
-
-Both providers receive the same prompts and must satisfy the same structured output contract
-(`apps/api/src/providers/llm/contract.ts`): JSON validated against a schema, with citations as
-pointers into the passages sent. A fallback reply goes through exactly the same parsing, citation
-validation, sentence-level support checking, refusal handling and outcome rules as a Gemini
-reply.
-
-Logs record, for each LLM call, the operation, which provider and model handled it, whether the
-fallback was used and, after a failure, the error category and HTTP status. They never contain
-keys, prompts, passages, questions or answers. A saved answer's `retrieval_meta` also records the
-provider and model that produced it.
-
-### Missing keys
+support-checked, and that check again goes to Gemini first. Both SDKs run with retries disabled, so
+one operation costs at most one Gemini call plus, after a retryable failure, one OpenAI call. Both
+providers get the same prompts and must satisfy the same JSON contract
+(`apps/api/src/providers/llm/contract.ts`). Logs record the operation, provider, model, whether the
+fallback was used and the error category, never content or keys.
 
 | Configuration                         | Behaviour                                                                       |
 | ------------------------------------- | ------------------------------------------------------------------------------- |
@@ -111,12 +346,11 @@ provider and model that produced it.
 | Both set                              | Gemini for everything; OpenAI only after a retryable Gemini failure.            |
 | Invalid Gemini key (set but rejected) | Every question fails with the safe 503; logs show category `auth`; no fallback. |
 
-### Data use: what to know before choosing a tier
+### Provider terms: what to know before choosing a tier
 
-What is sent: for each question, the question, up to 3 earlier exchanges, up to 10 retrieved
-document passages (with titles and page ranges), and the draft answer's sentences with their cited
-excerpts for support checking. It goes to Gemini, and to OpenAI only for an operation that fell
-back. Whole files are never sent.
+Summaries of the providers' published terms as checked on 2026-12-13. Terms change; re-check
+before relying on them. This app makes no retention, training or deletion promises on the
+providers' behalf, and deleting a document here does not delete anything a provider may have kept.
 
 **Gemini API, free tier (unpaid).** Under the Gemini API Additional Terms, for Unpaid Services
 "Google uses the content you submit to the Services and any generated responses to provide,
@@ -125,7 +359,9 @@ reviewers may read, annotate, and process your API input and output" (Google say
 the data from your account, API key and project first). The terms say: "Do not submit sensitive,
 confidential, or personal information to the Unpaid Services." The pricing page lists "Used to
 improve our products: Yes" for the free tier. **Do not use a free-tier key with documents that
-are confidential or contain personal data.**
+are confidential or contain personal data.** With a free-tier key, passages from users' documents,
+their questions and recent conversation can therefore be read by human reviewers and used by
+Google to improve its products.
 
 **Gemini API, paid tier.** API access is a Paid Service "only when accessing the API through a
 Cloud Project associated with an active billing account". Then Google does not use prompts or
@@ -141,28 +377,97 @@ available to users there.
 models (unless you explicitly opt in)"; abuse-monitoring logs are "retained for up to 30 days" by
 default. This app uses Chat Completions only and stores nothing on OpenAI's side.
 
-Sources, checked 2026-12-13 (terms change; re-check before relying on them):
+**Voyage AI.** Its data-use and retention terms have **not been verified** for this project
+(PLAN.md V1). No claim is made about them; check them before processing sensitive documents.
+
+Sources, checked 2026-12-13:
 [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) (now served at
 aistudio.google.com/docs/terms, "Effective March 23, 2026"),
 [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing),
-[OpenAI: your data](https://platform.openai.com/docs/guides/your-data). Voyage AI's terms have
-not been verified yet (PLAN.md V1).
+[OpenAI: your data](https://platform.openai.com/docs/guides/your-data).
 
-### Live smoke tests (optional, real APIs)
-
-Not part of `pnpm test`. They send a few small requests with fictional content:
+## Tests and evaluation
 
 ```sh
-pnpm smoke:llm                     # Gemini only: rewrite, cited answer, support check (3 requests)
-pnpm smoke:llm -- --minimal        # Gemini only: one structured-JSON cited answer (1 request)
-pnpm smoke:llm -- --dry-run        # print the request plan and token estimate; send nothing
-pnpm smoke:llm -- --provider=both  # also OpenAI (explicit opt-in; needs OPENAI_API_KEY)
-pnpm smoke:voyage                  # Voyage embeddings and a real ingest of a small fixture PDF
+pnpm db:up && pnpm db:reset:test   # once: the rag_test database
+pnpm test                          # API (Vitest + supertest, real PostgreSQL) and web (Vitest + Testing Library)
+pnpm lint && pnpm typecheck && pnpm format:check
 ```
 
-`smoke:llm` calls the selected provider directly (not through the fallback policy) and verifies
-that its replies satisfy the shared contract. **OpenAI is never called unless selected with
-`--provider=openai` or `--provider=both`**, even when `OPENAI_API_KEY` is set. SDK retries are
-disabled, so each operation is exactly one request; the default run is about 1,550 input and
-200 visible output tokens (plus any model thinking tokens). It prints pass/fail, models and stop
-reasons only, and exits with 2 without sending anything when a selected provider has no key.
+The test suite needs no API keys and never calls a real provider: embeddings and the LLM are
+fakes, and the database is real (as `app_runtime`, with RLS). It covers RLS and isolation (every
+table, cross-user attempts, pool reuse), auth, upload safety (body limits, ambiguous commits,
+staging cleanup, quotas under concurrency), PDF extraction and classification on committed fixture
+PDFs, chunking, retrieval and fusion, citation mapping, support checking, outcomes, the chat UI,
+replacement, deletion, redaction, reconciliation, concurrency locks, and log safety. Each
+milestone's tests were mutation-checked (see `docs/ai-mistakes.md`).
+
+**Evaluation (M7)**: 22 cases / 26 questions over the fixture PDFs: direct facts, tables, multiple
+passages, unanswerable and partial questions, conflicting documents, follow-ups, citation edge
+cases, replacement and deletion. Deterministic metrics: retrieval recall@k and MRR against known
+evidence chunks, citation validity and precision, correct abstention, required-fact answer
+correctness, lifecycle checks.
+
+```sh
+pnpm eval                                      # mocked providers (free, deterministic)
+pnpm eval:live -- --dry-run                    # print the live request plan; send nothing
+pnpm eval:live                                 # Voyage + Gemini (real requests)
+pnpm eval:live -- --embedder=lexical           # Gemini only; mocked lexical embeddings
+```
+
+Mocked results validate the dataset and pipeline and are **not** model accuracy; the live run is.
+Results, including what was and was not measured live, are in
+[apps/api/eval/README.md](apps/api/eval/README.md).
+
+Live smoke tests (optional, real APIs, not part of `pnpm test`): `pnpm smoke:llm` (Gemini only by
+default; `-- --dry-run`, `-- --minimal`, `-- --provider=both`) and `pnpm smoke:voyage`. OpenAI is
+never called by any script unless explicitly selected.
+
+## Architecture decisions and trade-offs
+
+| Decision                                                     | Why                                                                                      | Trade-off                                                                                           |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| One PostgreSQL for data, vectors, full-text, sessions, queue | One transaction can change state and enqueue jobs; RLS covers everything; one backup     | pgvector/HNSW scale limits; no dedicated vector database features                                   |
+| RLS forced on every table, runtime role checked at startup   | Isolation holds even if application code forgets a `WHERE user_id`                       | Every query runs in a transaction with user context; maintenance needs `SECURITY DEFINER` functions |
+| Jobs enqueued in the same transaction (pg-boss)              | No orphan versions or lost jobs; reconciliation is a safety net, not the mechanism       | Tied to PostgreSQL                                                                                  |
+| `current_version_id` is the only searchable version          | Atomic switch: answers never mix versions                                                | A replacement needs storage for both versions until activation                                      |
+| Hybrid retrieval + RRF, no reranker                          | Exact terms (SKUs, codes) via full-text, meaning via vectors; cheap and explainable      | No cross-encoder precision; top-10 limits whole-document questions                                  |
+| Block-level citations validated in code                      | The model can only point at blocks it was given; quotes and pages come from the database | Model must produce structured JSON; invalid pointers are dropped, not repaired                      |
+| Deterministic + LLM support checking; remove, don't warn     | "A wrong answer is worse than no answer"                                                 | Some correct statements are removed (false negatives); automated checking is not proof              |
+| Redact answers (and quoting questions) on replace/delete     | Nothing derived from removed content stays visible                                       | Heuristic quote detection (see limitations)                                                         |
+| Gemini primary, OpenAI fallback only on retryable failures   | Cost and a single data path in normal operation; resilience to rate limits               | A fallback answer may differ in style; OpenAI also receives data when it is used                    |
+| Local disk storage behind an adapter, database-only Docker   | Simple local setup                                                                       | Not deployable as-is to multi-instance hosting without an object-store adapter                      |
+
+## Limitations and known risks
+
+- **Extraction is heuristic.** Not handled: OCR (entirely scanned PDFs are rejected; scanned pages
+  of mixed PDFs are skipped), multi-column reading order, tables continuing across pages, rotated
+  pages, tables drawn as images, merged cells beyond wrapped text, printed page labels (citations
+  use the PDF's page index).
+- **Automated support checking is not proof.** A plausible paraphrase that misstates an excerpt
+  without changing a figure or name relies on the LLM check alone. Conversely, correct statements
+  are sometimes removed (the evaluation found and fixed two such cases: units of scale, and numbers from a document's title).
+- **Whole-document questions** (summaries, totals or rankings across long tables or many
+  documents) are weak with top-10 retrieval: the answer can only use what was retrieved.
+- **Units stated outside the cited rows** (for example "in thousands of euros" above a table) must
+  be cited too; if the model does not cite them, the statement is removed and the answer may
+  become partial or "not found".
+- **The low-similarity early exit** can skip an answerable question whose wording shares nothing
+  with the document; its floor has not been tuned on real Voyage scores (see the evaluation).
+- **Question redaction** detects 8-word quotes and identifiers only (see above).
+- **Backups and providers** keep data beyond deletion: database backups until they rotate out;
+  providers according to their own terms.
+- **Public signup** brings cost and abuse risk, limited by rate limits and quotas. The storage
+  quota is logical; physical disk use briefly exceeds it while deletions are pending.
+- **Single-node design**: local disk storage, one worker; no horizontal scaling story yet.
+
+## Submission status
+
+| Deliverable                      | Status                                                                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Source, tests, README            | Done                                                                                                                                 |
+| AI setup and a caught AI mistake | [docs/ai-setup.md](docs/ai-setup.md), full log in [docs/ai-mistakes.md](docs/ai-mistakes.md)                                         |
+| Evaluation                       | [apps/api/eval/README.md](apps/api/eval/README.md): mocked run, and a live run with Gemini; see there for what has not been run live |
+| One-command local run            | `pnpm dev`                                                                                                                           |
+| Deployed URL                     | **Not deployed**                                                                                                                     |
+| Demo video                       | **Not recorded**; the script is ready: [docs/demo-script.md](docs/demo-script.md)                                                    |

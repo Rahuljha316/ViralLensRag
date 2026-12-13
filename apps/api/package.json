@@ -17,7 +17,8 @@
     "smoke:voyage": "tsx scripts/voyage-smoke.ts",
     "smoke:llm": "tsx scripts/llm-smoke.ts",
     "eval": "tsx scripts/eval.ts",
-    "eval:live": "tsx scripts/eval.ts --live"
+    "eval:live": "tsx scripts/eval.ts --live",
+    "demo:pdfs": "tsx scripts/write-demo-pdfs.ts"
   },
   "dependencies": {
     "@app/shared": "workspace:*",

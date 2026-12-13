@@ -13,6 +13,7 @@ import {
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { apiFetch, errorMessage } from '../../lib/api';
+import { DataUseNotice } from '../DataUseNotice';
 
 /**
  * Document list, upload, replacement and deletion (M2/M3/M6 API): what is searchable, what is
@@ -251,6 +252,7 @@ export function DocumentsView(): ReactNode {
             {uploadError}
           </p>
         )}
+        <DataUseNotice className="w-full" />
       </form>
       {list.isPending && <p role="status">Loading documents…</p>}
       {list.isError && (

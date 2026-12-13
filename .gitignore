@@ -13,6 +13,7 @@ coverage/
 # local file storage
 /storage/
 /data/
+/demo-pdfs/
 
 # OS / editors
 .DS_Store

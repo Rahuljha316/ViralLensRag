@@ -10,6 +10,7 @@ import {
 } from '@app/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
+import { DataUseNotice } from '../DataUseNotice';
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
@@ -87,6 +88,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }): ReactNode {
             {serverError}
           </p>
         )}
+        {mode === 'signup' && <DataUseNotice />}
         <button
           type="submit"
           disabled={isSubmitting}
