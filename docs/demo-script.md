@@ -31,8 +31,9 @@ files are fictional, so either is fine for the demo itself.
 
 1. Open http://localhost:3000 and choose **Sign up**. Email `demo@example.test`, any password of
    8 or more characters.
-2. Point out the data-use notice: document text goes to Voyage AI and Google's Gemini API (and to
-   OpenAI only if Gemini is unavailable and a key is configured).
+2. Point out the data-use notice: it names the providers this deployment is configured with:
+   Voyage AI, and the LLM provider (`LLM_PROVIDER`: Gemini by default, or OpenAI or Claude), plus a
+   fallback only if one is configured.
 3. Optional: sign up a second user in a private window later and show that their document list and
    conversations are empty (per-user isolation, enforced by PostgreSQL row-level security).
 

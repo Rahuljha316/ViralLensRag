@@ -3,7 +3,8 @@
 This project was built with **Claude Code** (Anthropic's CLI agent, model Claude Opus 5.5; every
 commit carries a `Co-Authored-By: Claude Opus 5.5` trailer) working in this repository, with a
 human reviewer approving each milestone. No AI service is part of the _runtime_ beyond the
-providers described in the README (Voyage, Gemini, optionally OpenAI).
+providers described in the README (Voyage, and the selected LLM provider: Gemini, OpenAI or
+Anthropic Claude).
 
 ## Setup
 
@@ -34,7 +35,8 @@ providers described in the README (Voyage, Gemini, optionally OpenAI).
    rather than trusting assertions (M3 mistakes 1, 4 and follow-up 3).
 5. **Privacy and cost rules for the agent itself.** Never read or print `.env` or keys; never send
    user data to outside services; state the number of provider requests and tokens before any live
-   run; OpenAI is never called by scripts unless explicitly selected.
+   run; no script calls an LLM provider other than the configured one unless it is explicitly
+   selected.
 
 ## Prompt shape
 

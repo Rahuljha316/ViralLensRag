@@ -239,6 +239,29 @@ function isAlive(pid) {
 }
 
 /** Every reason the app cannot start, with the processes responsible. [] means go ahead. */
+const LLM_KEY_VARS = {
+  gemini: 'GEMINI_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  anthropic: 'ANTHROPIC_API_KEY',
+};
+
+/**
+ * Keys the API and worker need for this configuration, as apps/api/src/config/env.ts requires
+ * them: VOYAGE_API_KEY always, the key of LLM_PROVIDER (default gemini), and the key of
+ * LLM_FALLBACK_PROVIDER only when one is set. An unknown provider name is left for the API to
+ * report. Returns the missing variable names, never values.
+ */
+export function missingProviderKeys(env) {
+  const needed = ['VOYAGE_API_KEY'];
+  const primary = env.LLM_PROVIDER || 'gemini';
+  if (LLM_KEY_VARS[primary]) needed.push(LLM_KEY_VARS[primary]);
+  const fallback = env.LLM_FALLBACK_PROVIDER;
+  if (fallback && fallback !== primary && LLM_KEY_VARS[fallback]) {
+    needed.push(LLM_KEY_VARS[fallback]);
+  }
+  return needed.filter((k) => !env[k]);
+}
+
 export async function preflight({ webPort, apiPort, apiHost, webDir }) {
   const busy = await findBusyPorts([
     // `next dev` listens on all interfaces; the browser uses localhost, so 127.0.0.1 must be free too.
@@ -562,7 +585,7 @@ async function main() {
   // Read .env only to check which keys are present; values are never printed.
   const env = { ...process.env };
   process.loadEnvFile('.env');
-  const missing = ['VOYAGE_API_KEY', 'GEMINI_API_KEY'].filter((k) => !process.env[k]);
+  const missing = missingProviderKeys(process.env);
   Object.assign(process.env, env);
   if (missing.length) {
     console.error(

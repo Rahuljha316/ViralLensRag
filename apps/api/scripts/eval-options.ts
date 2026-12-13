@@ -2,9 +2,10 @@
  * Command-line options of `pnpm eval` / `pnpm eval:live` (scripts/eval.ts), kept free of
  * provider imports so they can be unit-tested.
  *
- * Live mode is opt-in (`--live`). OpenAI is never called unless `--allow-fallback` is given AND
- * OPENAI_API_KEY is set: an OpenAI key in .env is not, on its own, a reason for the evaluation to
- * spend OpenAI quota.
+ * Live mode is opt-in (`--live`). It uses the configured LLM_PROVIDER (default Gemini). The
+ * fallback provider is never called unless `--allow-fallback` is given AND LLM_FALLBACK_PROVIDER
+ * is set: a configured fallback is not, on its own, a reason for the evaluation to spend its
+ * quota.
  */
 
 export interface EvalOptions {
@@ -20,7 +21,7 @@ export interface EvalOptions {
   allowFallback: boolean;
   /**
    * Live embeddings: `voyage` (default) or `lexical` (the mocked hashing embedder, so only the
-   * LLM is live; for measuring Gemini when no Voyage key is available).
+   * LLM is live; for measuring the LLM when no Voyage key is available).
    */
   embedder: 'voyage' | 'lexical';
   /** Write the report under eval/results/. */
@@ -28,15 +29,15 @@ export interface EvalOptions {
 }
 
 export const EVAL_USAGE = `Usage: pnpm eval [-- options]        mocked providers (free, deterministic)
-       pnpm eval:live [-- options]   Voyage + Gemini (real requests)
+       pnpm eval:live [-- options]   Voyage + LLM_PROVIDER (real requests)
 
   --dry-run           Print the request plan and estimated tokens; send nothing.
   --only=a,b          Only these case ids.
   --delay-ms=N        Pause between questions (live default 6000).
   --retries=N         Retry a question that failed with 503 (live default 1).
   --retry-delay-ms=N  Pause before such a retry (default 30000).
-  --allow-fallback    Live: allow the OpenAI fallback (needs OPENAI_API_KEY). Off by default.
-  --embedder=lexical  Live: keep the mocked lexical embedder; only the LLM (Gemini) is live.
+  --allow-fallback    Live: allow LLM_FALLBACK_PROVIDER after a retryable failure. Off by default.
+  --embedder=lexical  Live: keep the mocked lexical embedder; only the LLM is live.
   --no-write          Do not write the report to eval/results/.`;
 
 export class EvalArgsError extends Error {
@@ -107,7 +108,7 @@ export interface LlmPlan {
 }
 
 /**
- * Expected Gemini requests: one rewrite per follow-up, one answer per ask (none after an early
+ * Expected LLM requests: one rewrite per follow-up, one answer per ask (none after an early
  * "not found" exit), one support check per answer that is not NOT_FOUND. Estimates assume every
  * ask reaches generation and support checking (an upper bound for those two).
  */

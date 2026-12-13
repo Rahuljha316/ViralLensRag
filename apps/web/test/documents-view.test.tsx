@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it, vi } from 'vitest';
 import { makeQueryClient } from '../src/app/providers';
 import { UserMessageView } from '../src/components/chat/MessageView';
-import { DATA_USE_NOTICE } from '../src/components/DataUseNotice';
+import { dataUseNotice } from '../src/components/DataUseNotice';
 import { DocumentsView } from '../src/components/documents/DocumentsView';
 import { jsonResponse, message } from './fixtures';
 
@@ -156,17 +156,65 @@ describe('redacted questions', () => {
   });
 });
 
-describe('third-party processing disclosure (M8)', () => {
-  it('tells the user, next to the upload control, which providers receive document text', async () => {
+describe('third-party processing disclosure (M8, provider selection)', () => {
+  function stubWithProviders(providers: unknown, status = 200) {
     vi.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.resolve(jsonResponse(200, list([doc])))),
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url === '/api/meta/providers'
+            ? jsonResponse(status, providers)
+            : jsonResponse(200, list([doc])),
+        ),
+      ),
     );
+  }
+
+  it('names Voyage and the configured LLM next to the upload control (Gemini, OpenAI fallback)', async () => {
+    stubWithProviders({ embeddings: 'voyage', llm: 'gemini', llmFallback: 'openai' });
+    renderDocuments();
+    await screen.findByText('Handbook');
+    const notice = await screen.findByText(/Google’s Gemini API \(to generate and check answers\)/);
+    expect(notice.textContent).toBe(
+      dataUseNotice({ embeddings: 'voyage', llm: 'gemini', llmFallback: 'openai' }),
+    );
+    expect(notice.textContent).toContain('text from your documents is sent to Voyage AI');
+    expect(notice.textContent).toContain('and to OpenAI only if Gemini is unavailable');
+  });
+
+  it('Claude without a fallback: names only Anthropic, never another LLM provider', async () => {
+    stubWithProviders({ embeddings: 'voyage', llm: 'anthropic', llmFallback: null });
+    renderDocuments();
+    const notice = await screen.findByText(
+      /Anthropic’s Claude API \(to generate and check answers\)/,
+    );
+    expect(notice.textContent).not.toMatch(/Gemini|OpenAI|only if/);
+  });
+
+  it('while the providers are unknown (or cannot be loaded) it names every possible provider', async () => {
+    stubWithProviders({ error: { code: 'not_found', message: 'Not found.' } }, 404);
     renderDocuments();
     await screen.findByText('Handbook');
     const notice = screen.getByText(/text from your documents is sent to Voyage AI/);
-    expect(notice.textContent).toContain(DATA_USE_NOTICE);
-    expect(notice.textContent).toContain('Gemini');
-    expect(notice.textContent).toContain('OpenAI only if Gemini is unavailable');
+    expect(notice.textContent).toBe(dataUseNotice(null));
+    expect(notice.textContent).toContain(
+      'the AI provider this site is configured with (Google’s Gemini API, OpenAI’s API or Anthropic’s Claude API)',
+    );
+  });
+});
+
+describe('dataUseNotice text', () => {
+  it('matches the README for the default configuration (Gemini, no fallback)', () => {
+    expect(dataUseNotice({ embeddings: 'voyage', llm: 'gemini', llmFallback: null })).toBe(
+      'To search and answer questions, text from your documents is sent to Voyage AI (to index it) and to Google’s Gemini API (to generate and check answers). This includes document passages, your questions and recent conversation. Whole files and passwords are never sent.',
+    );
+  });
+
+  it('names a fallback only when one is configured', () => {
+    expect(
+      dataUseNotice({ embeddings: 'voyage', llm: 'openai', llmFallback: 'anthropic' }),
+    ).toContain(
+      'OpenAI’s API (to generate and check answers), and to Claude only if OpenAI is unavailable.',
+    );
   });
 });

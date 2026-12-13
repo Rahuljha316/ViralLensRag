@@ -15,7 +15,7 @@ import { containsText } from './scoring.js';
 
 /**
  * Stand-ins for the providers in the MOCKED evaluation. They make the run deterministic and free,
- * and they say nothing about how Voyage or Gemini behave:
+ * and they say nothing about how Voyage or the LLM providers behave:
  *
  * - `LexicalHashEmbedder` is a bag-of-words embedding (feature hashing of lower-cased word
  *   stems). Its cosine similarity measures word overlap, so mocked "vector" retrieval is a

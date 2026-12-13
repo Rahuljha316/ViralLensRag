@@ -8,8 +8,10 @@ import {
   dbEnvSchema,
   httpEnvSchema,
   chatEnvSchema,
+  LLM_PROVIDERS,
   parseEnv,
 } from '../../src/config/env.js';
+import { LLM_PROVIDER_NAMES } from '@app/shared';
 import {
   DEFAULT_CHAT_CONFIG,
   appConfigFromEnv,
@@ -250,19 +252,13 @@ describe('worker ingestion settings (M3)', () => {
 describe('chatEnvSchema (question answering, M4)', () => {
   const keys = { VOYAGE_API_KEY: 'v-key', GEMINI_API_KEY: 'g-key' };
 
-  it('requires the Voyage and Gemini keys and never echoes values', () => {
+  it('requires the Voyage and Gemini keys by default and never echoes values', () => {
     expect(() => parseEnv(chatEnvSchema, {})).toThrow(/VOYAGE_API_KEY: is required/);
-    expect(() => parseEnv(chatEnvSchema, {})).toThrow(/GEMINI_API_KEY: is required/);
+    expect(() => parseEnv(chatEnvSchema, {})).toThrow(
+      /GEMINI_API_KEY: is required \(LLM_PROVIDER=gemini\)/,
+    );
     expect(() => parseEnv(chatEnvSchema, { ...keys, RETRIEVAL_TOP_K: 'abc' })).not.toThrow(
       /g-key|v-key/,
-    );
-  });
-
-  it('OpenAI is optional: absent or empty OPENAI_API_KEY means no fallback, not an error', () => {
-    expect(parseEnv(chatEnvSchema, keys).OPENAI_API_KEY).toBeUndefined();
-    expect(parseEnv(chatEnvSchema, { ...keys, OPENAI_API_KEY: '' }).OPENAI_API_KEY).toBeUndefined();
-    expect(parseEnv(chatEnvSchema, { ...keys, OPENAI_API_KEY: 'o-key' }).OPENAI_API_KEY).toBe(
-      'o-key',
     );
   });
 
@@ -271,8 +267,13 @@ describe('chatEnvSchema (question answering, M4)', () => {
       ...keys,
       GEMINI_MODEL: 'gemini-custom',
       OPENAI_MODEL: 'gpt-custom',
+      ANTHROPIC_MODEL: 'claude-custom',
     });
-    expect(env).toMatchObject({ GEMINI_MODEL: 'gemini-custom', OPENAI_MODEL: 'gpt-custom' });
+    expect(env).toMatchObject({
+      GEMINI_MODEL: 'gemini-custom',
+      OPENAI_MODEL: 'gpt-custom',
+      ANTHROPIC_MODEL: 'claude-custom',
+    });
   });
 
   it('defaults follow PLAN.md §12: 50 candidates, top 10, k = 60; Gemini primary models', () => {
@@ -299,5 +300,121 @@ describe('chatEnvSchema (question answering, M4)', () => {
     expect(() => parseEnv(chatEnvSchema, { ...keys, EMBEDDING_DIMENSIONS: '512' })).toThrow(
       /EMBEDDING_DIMENSIONS/,
     );
+  });
+});
+
+describe('LLM provider selection (Gemini, OpenAI, Anthropic; Voyage for embeddings)', () => {
+  const voyage = { VOYAGE_API_KEY: 'v-key' };
+
+  it('defaults: Gemini, no fallback; Voyage stays the only embedding provider', () => {
+    const env = parseEnv(chatEnvSchema, { ...voyage, GEMINI_API_KEY: 'g' });
+    expect(env).toMatchObject({
+      LLM_PROVIDER: 'gemini',
+      EMBEDDING_PROVIDER: 'voyage',
+      ANTHROPIC_MODEL: 'claude-opus-5-5',
+    });
+    expect(env.LLM_FALLBACK_PROVIDER).toBeUndefined();
+    expect(() =>
+      parseEnv(chatEnvSchema, { ...voyage, GEMINI_API_KEY: 'g', EMBEDDING_PROVIDER: 'gemini' }),
+    ).toThrow(/EMBEDDING_PROVIDER/);
+  });
+
+  it.each([
+    ['gemini', 'GEMINI_API_KEY'],
+    ['openai', 'OPENAI_API_KEY'],
+    ['anthropic', 'ANTHROPIC_API_KEY'],
+  ])('LLM_PROVIDER=%s needs only %s (and Voyage)', (provider, keyVar) => {
+    const env = parseEnv(chatEnvSchema, { ...voyage, LLM_PROVIDER: provider, [keyVar]: 'k' });
+    expect(env.LLM_PROVIDER).toBe(provider);
+    expect(() => parseEnv(chatEnvSchema, { ...voyage, LLM_PROVIDER: provider })).toThrow(
+      new RegExp(`${keyVar}: is required \\(LLM_PROVIDER=${provider}\\)`),
+    );
+    // No other provider's key is asked for.
+    let message = '';
+    try {
+      parseEnv(chatEnvSchema, { ...voyage, LLM_PROVIDER: provider });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    const others = ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY'].filter(
+      (k) => k !== keyVar,
+    );
+    for (const other of others) expect(message).not.toContain(other);
+  });
+
+  it('an empty key counts as missing', () => {
+    expect(() =>
+      parseEnv(chatEnvSchema, { ...voyage, LLM_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: '' }),
+    ).toThrow(/ANTHROPIC_API_KEY: is required/);
+  });
+
+  it('a key alone never enables a fallback', () => {
+    const env = parseEnv(chatEnvSchema, {
+      ...voyage,
+      GEMINI_API_KEY: 'g',
+      OPENAI_API_KEY: 'o',
+      ANTHROPIC_API_KEY: 'a',
+    });
+    expect(env.LLM_FALLBACK_PROVIDER).toBeUndefined();
+    expect(
+      parseEnv(chatEnvSchema, { ...voyage, GEMINI_API_KEY: 'g', LLM_FALLBACK_PROVIDER: '' })
+        .LLM_FALLBACK_PROVIDER,
+    ).toBeUndefined();
+  });
+
+  it('an explicit fallback needs its own key and must differ from the primary', () => {
+    expect(() =>
+      parseEnv(chatEnvSchema, {
+        ...voyage,
+        GEMINI_API_KEY: 'g',
+        LLM_FALLBACK_PROVIDER: 'anthropic',
+      }),
+    ).toThrow(/ANTHROPIC_API_KEY: is required \(LLM_FALLBACK_PROVIDER=anthropic\)/);
+    expect(
+      parseEnv(chatEnvSchema, {
+        ...voyage,
+        GEMINI_API_KEY: 'g',
+        LLM_FALLBACK_PROVIDER: 'anthropic',
+        ANTHROPIC_API_KEY: 'a',
+      }).LLM_FALLBACK_PROVIDER,
+    ).toBe('anthropic');
+    expect(() =>
+      parseEnv(chatEnvSchema, {
+        ...voyage,
+        LLM_PROVIDER: 'openai',
+        OPENAI_API_KEY: 'o',
+        LLM_FALLBACK_PROVIDER: 'openai',
+      }),
+    ).toThrow(/LLM_FALLBACK_PROVIDER: must differ from LLM_PROVIDER/);
+  });
+
+  it('rejects unknown providers, naming the variable and never echoing values', () => {
+    let message = '';
+    try {
+      parseEnv(chatEnvSchema, { ...voyage, LLM_PROVIDER: 'mistral', GEMINI_API_KEY: 'g-secret' });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(/LLM_PROVIDER/);
+    expect(message).not.toContain('g-secret');
+    expect(() =>
+      parseEnv(chatEnvSchema, { ...voyage, GEMINI_API_KEY: 'g', LLM_FALLBACK_PROVIDER: 'x' }),
+    ).toThrow(/LLM_FALLBACK_PROVIDER/);
+  });
+
+  it('every missing key is reported at once, with other invalid settings', () => {
+    expect(() =>
+      parseEnv(chatEnvSchema, {
+        LLM_PROVIDER: 'anthropic',
+        LLM_FALLBACK_PROVIDER: 'openai',
+        RETRIEVAL_TOP_K: '0',
+      }),
+    ).toThrow(
+      /VOYAGE_API_KEY: is required[\s\S]*RETRIEVAL_TOP_K[\s\S]*ANTHROPIC_API_KEY: is required[\s\S]*OPENAI_API_KEY: is required/,
+    );
+  });
+
+  it('the shared provider names match the API configuration', () => {
+    expect([...LLM_PROVIDERS]).toEqual([...LLM_PROVIDER_NAMES]);
   });
 });

@@ -38,6 +38,86 @@ const storageDir = z
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+export const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-5-5';
+
+/**
+ * LLM providers for query rewriting, answer generation and support checking. Embeddings are
+ * always Voyage AI and are not configured here.
+ */
+export const LLM_PROVIDERS = ['gemini', 'openai', 'anthropic'] as const;
+export type LlmProviderName = (typeof LLM_PROVIDERS)[number];
+
+/** The API-key variable each LLM provider needs. Only the selected providers' keys are required. */
+export const LLM_API_KEY_VARS = {
+  gemini: 'GEMINI_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  anthropic: 'ANTHROPIC_API_KEY',
+} as const satisfies Record<LlmProviderName, string>;
+
+/** The model variable of each LLM provider. */
+export const LLM_MODEL_VARS = {
+  gemini: 'GEMINI_MODEL',
+  openai: 'OPENAI_MODEL',
+  anthropic: 'ANTHROPIC_MODEL',
+} as const satisfies Record<LlmProviderName, string>;
+
+export function isLlmProviderName(value: unknown): value is LlmProviderName {
+  return typeof value === 'string' && (LLM_PROVIDERS as readonly string[]).includes(value);
+}
+
+/**
+ * LLM provider selection (shared by the API's chat settings and the full app schema).
+ *
+ * - LLM_PROVIDER picks the provider for every LLM operation; default `gemini`.
+ * - LLM_FALLBACK_PROVIDER is optional and empty by default: no fallback. A fallback is used only
+ *   when it is named here; a key alone never enables one, so a provider is never switched silently.
+ * - Every provider key is optional in the schema; checkLlmKeys requires the selected ones.
+ */
+const llmFields = {
+  LLM_PROVIDER: z.enum(LLM_PROVIDERS).default('gemini'),
+  LLM_FALLBACK_PROVIDER: z.enum(LLM_PROVIDERS).optional(),
+  GEMINI_API_KEY: z.string().min(1).optional(),
+  GEMINI_MODEL: z.string().min(1).default(DEFAULT_GEMINI_MODEL),
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  OPENAI_MODEL: z.string().min(1).default(DEFAULT_OPENAI_MODEL),
+  ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  ANTHROPIC_MODEL: z.string().min(1).default(DEFAULT_ANTHROPIC_MODEL),
+};
+
+/**
+ * Requires the API key of the selected provider and of the fallback provider, if one is named,
+ * and refuses a fallback that is the primary itself. Runs even when other variables are invalid
+ * (`when` below), so one startup error lists every missing key. Reads its input defensively: a
+ * variable that failed its own validation is reported by that validation, not here.
+ */
+function checkLlmKeys(env: Record<string, unknown>, ctx: z.RefinementCtx): void {
+  const primary = env.LLM_PROVIDER ?? 'gemini';
+  if (!isLlmProviderName(primary)) return;
+  const requireKey = (provider: LlmProviderName, setting: string): void => {
+    const name = LLM_API_KEY_VARS[provider];
+    if (typeof env[name] !== 'string' || env[name] === '') {
+      ctx.addIssue({
+        code: 'custom',
+        path: [name],
+        message: `is required (${setting}=${provider})`,
+      });
+    }
+  };
+  requireKey(primary, 'LLM_PROVIDER');
+  const fallback = env.LLM_FALLBACK_PROVIDER;
+  if (!isLlmProviderName(fallback)) return;
+  if (fallback === primary) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['LLM_FALLBACK_PROVIDER'],
+      message: 'must differ from LLM_PROVIDER (leave it empty for no fallback)',
+    });
+    return;
+  }
+  requireKey(fallback, 'LLM_FALLBACK_PROVIDER');
+}
+
+const alwaysCheck = { when: () => true };
 
 /** Connections used by migrations (owner) and by the API/worker (runtime). */
 export const dbEnvSchema = z.object({
@@ -52,22 +132,21 @@ export const testDbEnvSchema = z.object({
 });
 
 /** Full configuration for the API and worker processes (used from M1 onwards). */
-export const appEnvSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL_RUNTIME: postgresUrl,
-  VOYAGE_API_KEY: z.string().min(1),
-  GEMINI_API_KEY: z.string().min(1),
-  OPENAI_API_KEY: z.string().min(1).optional(),
-  EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
-  EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
-  GEMINI_MODEL: z.string().min(1).default(DEFAULT_GEMINI_MODEL),
-  OPENAI_MODEL: z.string().min(1).default(DEFAULT_OPENAI_MODEL),
-  STORAGE_DIR: z.string().min(1).default('./storage'),
-  MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
-  MAX_PAGES: positiveInt.default(500),
-  MAX_DOCUMENTS_PER_USER: positiveInt.default(50),
-  MAX_STORAGE_BYTES_PER_USER: positiveInt.default(500 * 1024 * 1024),
-});
+export const appEnvSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    DATABASE_URL_RUNTIME: postgresUrl,
+    VOYAGE_API_KEY: z.string().min(1),
+    EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
+    EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
+    ...llmFields,
+    STORAGE_DIR: z.string().min(1).default('./storage'),
+    MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
+    MAX_PAGES: positiveInt.default(500),
+    MAX_DOCUMENTS_PER_USER: positiveInt.default(50),
+    MAX_STORAGE_BYTES_PER_USER: positiveInt.default(500 * 1024 * 1024),
+  })
+  .superRefine(checkLlmKeys, alwaysCheck);
 
 /**
  * Upload transaction deadline and orphan grace period (PLAN.md §8). An upload promotes its file
@@ -192,22 +271,22 @@ export const workerEnvSchema = z
  * Question answering in the API process (M4, PLAN.md §12). Parsed separately from httpEnvSchema
  * so the server can report missing provider keys on their own. EMBEDDING_MODEL must match the
  * worker's: retrieval searches only chunks recorded with this model.
+ *
+ * `chatEnvFields` is the schema without the provider-key check, for scripts that check keys
+ * themselves (the evaluation's dry run needs none).
  */
-export const chatEnvSchema = z.object({
+export const chatEnvFields = z.object({
   EMBEDDING_PROVIDER: z.enum(['voyage']).default('voyage'),
   VOYAGE_API_KEY: z.string().min(1),
   EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
-  /** Primary LLM provider for every operation (rewrite, answer, support check): required. */
-  GEMINI_API_KEY: z.string().min(1),
-  GEMINI_MODEL: z.string().min(1).default(DEFAULT_GEMINI_MODEL),
   /**
-   * Fallback LLM provider, optional. Called only when Gemini fails with a retryable error (429 or
-   * quota, timeout, network, 5xx). Unset: Gemini works normally and such failures return 503.
+   * LLM_PROVIDER (default gemini) handles every LLM operation (rewrite, answer, support check);
+   * LLM_FALLBACK_PROVIDER, only when set, is called after a retryable failure of the primary
+   * (429 or quota, timeout, network, 5xx). See llmFields.
    */
-  OPENAI_API_KEY: z.string().min(1).optional(),
-  OPENAI_MODEL: z.string().min(1).default(DEFAULT_OPENAI_MODEL),
-  /** Output limit of an answer, for either provider (gpt-4o-mini allows at most 16,384). */
+  ...llmFields,
+  /** Output limit of an answer, for any provider (gpt-4o-mini allows at most 16,384). */
   LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1024).max(64_000).default(16_000),
   /** Per-call timeout, per provider: a fallback call gets its own timeout. */
   LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(10).max(600).default(60),
@@ -223,6 +302,8 @@ export const chatEnvSchema = z.object({
   MAX_QUESTION_CHARS: z.coerce.number().int().min(100).max(8000).default(2000),
   CHAT_RATE_LIMIT_PER_HOUR: positiveInt.default(120),
 });
+
+export const chatEnvSchema = chatEnvFields.superRefine(checkLlmKeys, alwaysCheck);
 
 export type ChatEnv = z.infer<typeof chatEnvSchema>;
 export type HttpEnv = z.infer<typeof httpEnvSchema>;
@@ -252,7 +333,9 @@ export function parseEnv<S extends z.ZodType>(
     const lines = result.error.issues.map((issue) => {
       const key = issue.path.join('.') || '(root)';
       const missing = issue.path.length === 1 && cleaned[String(issue.path[0])] === undefined;
-      return `  - ${key}: ${missing ? 'is required' : issue.message}`;
+      // A custom check names why a missing variable is required (for example the selected provider).
+      const message = missing && issue.code !== 'custom' ? 'is required' : issue.message;
+      return `  - ${key}: ${message}`;
     });
     throw new EnvError(`Invalid environment configuration:\n${lines.join('\n')}`);
   }

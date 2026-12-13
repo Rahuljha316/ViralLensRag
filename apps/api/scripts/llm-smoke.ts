@@ -1,14 +1,15 @@
 // Real LLM provider smoke test (live). Not part of the test suite: it calls the provider APIs
 // with a few tiny, fixed, fictional requests.
 //
-//   1. Put keys in the repository's .env:  GEMINI_API_KEY=...   (OPENAI_API_KEY=... optional)
-//   2. Run:                                 pnpm smoke:llm                    (Gemini, 3 requests)
-//                                           pnpm smoke:llm -- --minimal       (Gemini, 1 request)
-//                                           pnpm smoke:llm -- --dry-run       (no requests)
-//                                           pnpm smoke:llm -- --provider=both (adds OpenAI)
+//   1. Put the key of the provider to test in the repository's .env (GEMINI_API_KEY,
+//      OPENAI_API_KEY or ANTHROPIC_API_KEY).
+//   2. Run:  pnpm smoke:llm                            (LLM_PROVIDER, default Gemini; 3 requests)
+//            pnpm smoke:llm -- --minimal               (1 request)
+//            pnpm smoke:llm -- --dry-run               (no requests)
+//            pnpm smoke:llm -- --provider=anthropic    (another provider, explicitly)
 //
-// GEMINI ONLY BY DEFAULT. OpenAI is called only when explicitly selected with
-// --provider=openai or --provider=both, even if OPENAI_API_KEY is set (llm-smoke-options.ts).
+// ONLY THE CONFIGURED PROVIDER BY DEFAULT. Any other provider is called only when named with
+// --provider=..., even if its key is set or it is the configured fallback (llm-smoke-options.ts).
 //
 // A selected provider is called DIRECTLY (not through the fallback policy) for each operation:
 // query rewrite, a cited answer through the shared structured-output contract, and a support
@@ -20,7 +21,13 @@
 // Prints provider, model, stop reasons and pass/fail only: never the keys.
 // Exit code 0 only if every check passed; 2 if a selected provider has no key or the options
 // are invalid.
-import { DEFAULT_GEMINI_MODEL, DEFAULT_OPENAI_MODEL, loadDotenv } from '../src/config/env.js';
+import {
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+  LLM_API_KEY_VARS,
+  loadDotenv,
+} from '../src/config/env.js';
 import { parseAnswer } from '../src/modules/chat/parse.js';
 import { buildContext } from '../src/modules/retrieval/context.js';
 import type { RetrievedChunk } from '../src/modules/retrieval/search.js';
@@ -39,6 +46,7 @@ import type { HistoryTurn, SupportClaim } from '../src/providers/llm/types.js';
 import {
   SMOKE_EXPECTED_OUTPUT_TOKENS,
   SMOKE_OUTPUT_CAPS,
+  SMOKE_PROVIDERS,
   SMOKE_USAGE,
   SmokeArgsError,
   estimateTokens,
@@ -48,9 +56,10 @@ import {
   type SmokeProvider,
 } from './llm-smoke-options.js';
 
+loadDotenv();
 let options: SmokeOptions;
 try {
-  options = parseSmokeArgs(process.argv.slice(2));
+  options = parseSmokeArgs(process.argv.slice(2), process.env.LLM_PROVIDER);
 } catch (err) {
   if (!(err instanceof SmokeArgsError)) throw err;
   console.error(`${err.message}\n\n${SMOKE_USAGE}`);
@@ -114,14 +123,15 @@ const INPUT_CHARS: Record<SmokeOperation, number> = {
 
 // --- plan ------------------------------------------------------------------------------------
 
-loadDotenv();
 const keys: Record<SmokeProvider, string> = {
   gemini: process.env.GEMINI_API_KEY ?? '',
   openai: process.env.OPENAI_API_KEY ?? '',
+  anthropic: process.env.ANTHROPIC_API_KEY ?? '',
 };
 const models: Record<SmokeProvider, string> = {
   gemini: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
   openai: process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
+  anthropic: process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL,
 };
 
 console.log('Request plan (one HTTP request per operation; SDK retries are disabled):');
@@ -144,8 +154,10 @@ console.log(
   `  total: ${requests} request(s), ~${totalIn} input + ~${totalOut} output tokens` +
     ' (plus any model thinking tokens)',
 );
-if (!options.providers.includes('openai')) {
-  console.log('  openai: not selected, never called (use --provider=openai or --provider=both)');
+for (const other of SMOKE_PROVIDERS) {
+  if (!options.providers.includes(other)) {
+    console.log(`  ${other}: not selected, never called (use --provider=${other})`);
+  }
 }
 
 if (options.dryRun) {
@@ -155,7 +167,7 @@ if (options.dryRun) {
 
 for (const provider of options.providers) {
   if (!keys[provider]) {
-    const name = provider === 'gemini' ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY';
+    const name = LLM_API_KEY_VARS[provider];
     console.error(`${name} is not set (repository .env or environment). Nothing was sent.`);
     process.exit(2);
   }
@@ -166,6 +178,7 @@ for (const provider of options.providers) {
 const { ContractLlmProvider } = await import('../src/providers/llm/contract.js');
 const { GeminiChatModel } = await import('../src/providers/llm/gemini.js');
 const { OpenAiChatModel } = await import('../src/providers/llm/openai.js');
+const { AnthropicChatModel } = await import('../src/providers/llm/anthropic.js');
 const { LlmError } = await import('../src/providers/llm/types.js');
 const timeoutMs = 60_000;
 
@@ -225,10 +238,13 @@ async function smoke(chat: ChatModel, operations: readonly SmokeOperation[]): Pr
 }
 
 for (const provider of options.providers) {
+  const settings = { apiKey: keys[provider], model: models[provider], timeoutMs };
   const chat: ChatModel =
     provider === 'gemini'
-      ? new GeminiChatModel({ apiKey: keys.gemini, model: models.gemini, timeoutMs })
-      : new OpenAiChatModel({ apiKey: keys.openai, model: models.openai, timeoutMs });
+      ? new GeminiChatModel(settings)
+      : provider === 'openai'
+        ? new OpenAiChatModel(settings)
+        : new AnthropicChatModel(settings);
   await smoke(chat, options.operations);
 }
 

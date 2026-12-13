@@ -21,7 +21,7 @@ import type { ChunkFacts } from './scoring.js';
  * The evaluation environment: the real Express app (auth, upload, chat, deletion), the real
  * ingest job (PDF extraction, chunking, embedding, activation), pg-boss and a temporary storage
  * root, against a migrated database, as app_runtime. Only the embedding and LLM providers are
- * chosen by the caller: mocks for the mocked run, Voyage and Gemini for the live run.
+ * chosen by the caller: mocks for the mocked run, Voyage and the configured LLM for the live run.
  *
  * Independent of Vitest so the live script can use it too.
  */

@@ -53,7 +53,7 @@ Prerequisites: Node.js ≥ 22.13 (`.nvmrc`: 24), pnpm ≥ 10, Docker (for Postgr
 
 ```sh
 pnpm install
-cp .env.example .env     # or let `pnpm dev` create it; then set VOYAGE_API_KEY and GEMINI_API_KEY
+cp .env.example .env     # or let `pnpm dev` create it; then set VOYAGE_API_KEY and the LLM key (below)
 pnpm dev                 # one command: database, migrations, API, worker and web app
 ```
 
@@ -62,11 +62,15 @@ http://localhost:3000 itself goes to the chat page, which sends you to the login
 not signed in; a browser that is still signed in goes straight to the app (use **Sign out**, bottom
 left, or a private window to see the login and signup pages again).
 
+Choose the LLM provider with `LLM_PROVIDER` (`gemini`, the default, `openai` or `anthropic`) and set
+its key (`GEMINI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`); no other LLM key is needed
+(see [Providers and data use](#providers-and-data-use)).
+
 `pnpm dev` first checks that ports 3000 and 4000 are free and that no other Next.js dev server is
 running for `apps/web` (Next.js allows one per folder). Then it starts the database container,
 waits until it is healthy, applies migrations, and runs the API (port 4000), the worker and the
 web app (port 3000) together. It refuses to start, naming the missing variable, if
-`VOYAGE_API_KEY` or `GEMINI_API_KEY` is not set. Ctrl+C, or any of the three exiting, stops all
+`VOYAGE_API_KEY` or the selected LLM provider's key is not set. Ctrl+C, or any of the three exiting, stops all
 three and every process they started, and reports any it could not stop.
 
 To run beside another instance, set `WEB_PORT`, `API_PORT`, `API_URL` and `APP_ORIGINS` (for
@@ -106,7 +110,7 @@ The same steps one by one:
 ```sh
 pnpm db:up            # PostgreSQL 17 + pgvector in Docker (creates .env from .env.example if missing)
 pnpm db:migrate       # migrations as app_owner
-pnpm dev:api          # API with reload (needs VOYAGE_API_KEY and GEMINI_API_KEY)
+pnpm dev:api          # API with reload (needs VOYAGE_API_KEY and the LLM provider's key)
 pnpm dev:worker       # ingestion worker with reload (needs VOYAGE_API_KEY)
 pnpm dev:web          # http://localhost:3000
 ```
@@ -126,7 +130,7 @@ scripted in [docs/demo-script.md](docs/demo-script.md).
                ┌──────────────────────────────────────┐
                │ apps/api: HTTP process (Express)     │── question, recent turns,
                │ auth · quotas · upload · documents   │   retrieved passages,
-               │ chat · support checking · redaction  │   cited excerpts ──▶ Gemini (OpenAI fallback)
+               │ chat · support checking · redaction  │   cited excerpts ──▶ LLM provider (Gemini, OpenAI or Claude)
                └──────┬──────────────────────┬────────┘── query text ──▶ Voyage
      withUser tx (RLS)│  job sent in the same│transaction
                       ▼                      ▼
@@ -153,7 +157,7 @@ session cookie stays first-party.
 | ------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `apps/web`               | Next.js App Router UI: `/signup`, `/login`, `/documents`, `/chat`, `/chat/[id]`                       |
 | `apps/api/src/modules`   | `auth`, `documents` (upload, versions, deletion, redaction), `ingestion`, `retrieval`, `chat`, `jobs` |
-| `apps/api/src/providers` | `embedding/voyage.ts`; `llm/` shared contract, prompts, Gemini and OpenAI adapters, fallback policy   |
+| `apps/api/src/providers` | `embedding/voyage.ts`; `llm/` contract, prompts, Gemini/OpenAI/Anthropic adapters, fallback policy    |
 | `apps/api/src/db`        | migrations (SQL), `withUser` (transaction-local user context), runtime role check                     |
 | `apps/api/eval`          | evaluation dataset, runner and results (M7)                                                           |
 | `packages/shared`        | zod schemas shared by API and UI                                                                      |
@@ -210,8 +214,10 @@ with local-development placeholders and comments.
 | `DATABASE_URL_OWNER` / `DATABASE_URL_RUNTIME`                                                                                                                                                    | migrations / API, worker | Owner runs DDL; the runtime role cannot bypass RLS                 |
 | `TEST_DATABASE_URL_OWNER` / `TEST_DATABASE_URL_RUNTIME`                                                                                                                                          | tests, eval              | The `rag_test` database, reset by `pnpm test`                      |
 | `VOYAGE_API_KEY`, `EMBEDDING_MODEL` (`voyage-4`), `EMBEDDING_DIMENSIONS` (1024), `EMBEDDING_BATCH_SIZE`                                                                                          | API, worker              | **Required** key                                                   |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` (`gemini-3.5-flash-lite`)                                                                                                                                       | API                      | **Required**: primary LLM                                          |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` (`gpt-4o-mini`)                                                                                                                                                 | API                      | Optional: fallback LLM only                                        |
+| `LLM_PROVIDER` (`gemini`), `LLM_FALLBACK_PROVIDER` (empty: no fallback)                                                                                                                          | API                      | Which LLM handles every operation; optional explicit fallback      |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` (`gemini-3.5-flash-lite`)                                                                                                                                       | API                      | Key required only when Gemini is selected (the default)            |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` (`gpt-4o-mini`)                                                                                                                                                 | API                      | Key required only when OpenAI is selected                          |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (`claude-opus-5-5`)                                                                                                                                       | API                      | Key required only when Anthropic Claude is selected                |
 | `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_SECONDS`                                                                                                                                                   | API                      | Per call, per provider                                             |
 | `RETRIEVAL_CANDIDATES` (50), `RETRIEVAL_TOP_K` (10), `RETRIEVAL_RRF_K` (60), `RETRIEVAL_MIN_SIMILARITY` (0.15), `CONTEXT_MAX_PASSAGE_TOKENS`, `MAX_QUESTION_CHARS`, `CHAT_RATE_LIMIT_PER_HOUR`   | API                      | Retrieval and chat                                                 |
 | `API_HOST`, `API_PORT`, `APP_ORIGINS`, `TRUST_PROXY`, `SESSION_TTL_HOURS`, `LOGIN_RATE_LIMIT_PER_15_MIN`, `SIGNUP_RATE_LIMIT_PER_HOUR`, `LOG_LEVEL`                                              | API                      | HTTP and sessions                                                  |
@@ -322,29 +328,38 @@ version is still current.
 
 ## Providers and data use
 
-| Role                                     | Provider          | Variables                           | Required |
-| ---------------------------------------- | ----------------- | ----------------------------------- | -------- |
-| Embeddings (ingestion and query)         | Voyage AI         | `VOYAGE_API_KEY`, `EMBEDDING_MODEL` | Yes      |
-| **Primary LLM**, for every LLM operation | Google Gemini API | `GEMINI_API_KEY`, `GEMINI_MODEL`    | Yes      |
-| **Fallback LLM**, only when Gemini fails | OpenAI            | `OPENAI_API_KEY`, `OPENAI_MODEL`    | No       |
+| Role                                              | Provider                                                         | Variables                                                                                                          | Required                         |
+| ------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------- |
+| Embeddings (ingestion and query)                  | Voyage AI, always                                                | `VOYAGE_API_KEY`, `EMBEDDING_MODEL`                                                                                | Yes                              |
+| **LLM**: query rewrite, answers, support checking | `LLM_PROVIDER`: `gemini` (default), `openai` or `anthropic`      | `GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, and `GEMINI_MODEL` / `OPENAI_MODEL` / `ANTHROPIC_MODEL` | Only the selected provider's key |
+| **Fallback LLM**, only after a temporary failure  | `LLM_FALLBACK_PROVIDER`: empty (default) or another of the three | that provider's key and model                                                                                      | Only if a fallback is set        |
+
+Default models: `gemini-3.5-flash-lite`, `gpt-4o-mini`, `claude-opus-5-5`; each is configurable.
+The three providers are interchangeable: they receive the same prompts and must return the same
+JSON contract (`apps/api/src/providers/llm/contract.ts`), and every reply goes through the same
+citation validation, sentence-level support checking and abstention rules. Only the model's
+wording and judgement differ. The live evaluation was run with Gemini only; OpenAI and Claude
+are covered by tests against stubbed HTTP, not by a live run.
 
 ### What is sent where
 
-| Provider                    | Receives                                                                                                                       | When                         |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| Voyage AI                   | The text of every chunk, with its context prefix (document title, section names, page range)                                   | When a document is processed |
-| Voyage AI                   | The question, or its standalone rewrite                                                                                        | Each question                |
-| Google Gemini API           | The follow-up question and up to 3 earlier exchanges (questions and answers; withdrawn answers excluded), to rewrite the query | Each follow-up question      |
-| Google Gemini API           | Up to 10 retrieved passages with document titles, version numbers and page ranges, and the question                            | Each question                |
-| Google Gemini API           | Each draft answer sentence with the excerpts it cites, and the question, for support checking                                  | Each answered question       |
-| OpenAI (only if configured) | The same data as Gemini, for the one operation whose Gemini call failed with a retryable error                                 | Only on fallback             |
-| None of them                | Original PDF files, whole documents, passwords, session tokens, other users' data                                              | Never                        |
+| Provider                                                       | Receives                                                                                                                       | When                         |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Voyage AI                                                      | The text of every chunk, with its context prefix (document title, section names, page range)                                   | When a document is processed |
+| Voyage AI                                                      | The question, or its standalone rewrite                                                                                        | Each question                |
+| The LLM provider (`LLM_PROVIDER`)                              | The follow-up question and up to 3 earlier exchanges (questions and answers; withdrawn answers excluded), to rewrite the query | Each follow-up question      |
+| The LLM provider                                               | Up to 10 retrieved passages with document titles, version numbers and page ranges, and the question                            | Each question                |
+| The LLM provider                                               | Each draft answer sentence with the excerpts it cites, and the question, for support checking                                  | Each answered question       |
+| The fallback provider (only if `LLM_FALLBACK_PROVIDER` is set) | The same data, for the one operation whose primary call failed with a retryable error                                          | Only on fallback             |
+| None of them                                                   | Original PDF files, whole documents, passwords, session tokens, other users' data                                              | Never                        |
 
-Users see this notice at signup and next to the upload control: "To search and answer questions,
-text from your documents is sent to Voyage AI (to index it) and to Google's Gemini API (to generate
-and check answers), and to OpenAI only if Gemini is unavailable and the operator has configured it.
-This includes document passages, your questions and recent conversation. Whole files and passwords
-are never sent."
+Users see a notice at signup and next to the upload control that names this deployment's
+providers (served by `GET /api/meta/providers`, which returns provider names only). With the
+default configuration it reads: "To search and answer questions, text from your documents is
+sent to Voyage AI (to index it) and to Google's Gemini API (to generate and check answers). This
+includes document passages, your questions and recent conversation. Whole files and passwords are
+never sent." With a fallback configured it adds, for example, ", and to OpenAI only if Gemini is
+unavailable". Until the providers are known it names all three possible LLM providers instead.
 
 ### Which LLM provider handles a request
 
@@ -352,34 +367,37 @@ The LLM operations are: rewriting a follow-up into a standalone search query, ge
 cited answer, and sentence-level support checking. Every one of them follows the same policy
 (`apps/api/src/providers/llm/fallback.ts`):
 
-1. **Gemini handles every request.** When Gemini succeeds, **OpenAI is not called**: not in
-   parallel, not in advance, not to compare.
-2. **OpenAI is called once, only after a retryable Gemini failure**: HTTP 429 (rate limit or quota
-   exhausted), a timeout, a temporary network failure, or HTTP 5xx / temporary unavailability.
-3. **Permanent Gemini errors do not fall back**: an invalid API key or other authentication error,
-   an invalid model or configuration, a malformed or rejected request. They would not be fixed by
-   another provider, and a silent fallback would hide the misconfiguration while spending OpenAI
-   quota on every request.
-4. **A reply that arrived but is unusable is not a provider failure** (refusal, truncated or
+1. **The provider named by `LLM_PROVIDER` handles every request.** There is no fallback unless
+   `LLM_FALLBACK_PROVIDER` names one: an API key on its own never enables a provider, so the
+   provider is never switched silently.
+2. **When the primary succeeds, the fallback is not called**: not in parallel, not in advance, not
+   to compare.
+3. **The fallback is called once, only after a retryable primary failure**: HTTP 429 (rate limit
+   or quota exhausted), a timeout, a temporary network failure, or HTTP 5xx / overloaded (529).
+4. **Permanent errors do not fall back**: an invalid API key or other authentication error, an
+   invalid model or configuration, a malformed or rejected request. They would not be fixed by
+   another provider, and a silent fallback would hide the misconfiguration while spending the
+   fallback's quota on every request.
+5. **A reply that arrived but is unusable is not a provider failure** (refusal, truncated or
    malformed output): it is handled as before (retry the answer once, then an error message; an
-   unusable support check fails closed), without OpenAI.
-5. **If OpenAI also fails**, or OpenAI is not configured, the question fails with HTTP 503
+   unusable support check fails closed), without the fallback.
+6. **If the fallback also fails**, or none is configured, the question fails with HTTP 503
    `provider_unavailable` ("The answering service is temporarily unavailable. Your question was
    not saved; please try again.") and nothing is saved.
 
-Each operation decides on its own: an answer generated by OpenAI after a Gemini failure is still
-support-checked, and that check again goes to Gemini first. Both SDKs run with retries disabled, so
-one operation costs at most one Gemini call plus, after a retryable failure, one OpenAI call. Both
-providers get the same prompts and must satisfy the same JSON contract
-(`apps/api/src/providers/llm/contract.ts`). Logs record the operation, provider, model, whether the
-fallback was used and the error category, never content or keys.
+Each operation decides on its own: an answer generated by the fallback is still support-checked,
+and that check again goes to the primary first. Every SDK runs with retries disabled, so one
+operation costs at most one primary call plus, after a retryable failure, one fallback call. Logs
+record the operation, provider, model, whether the fallback was used and the error category, never
+content or keys; the API logs the selected providers and models at startup.
 
-| Configuration                         | Behaviour                                                                       |
-| ------------------------------------- | ------------------------------------------------------------------------------- |
-| `GEMINI_API_KEY` missing              | The API refuses to start and names the missing variable (never a value).        |
-| `OPENAI_API_KEY` missing or empty     | Normal operation on Gemini; a retryable Gemini failure returns the safe 503.    |
-| Both set                              | Gemini for everything; OpenAI only after a retryable Gemini failure.            |
-| Invalid Gemini key (set but rejected) | Every question fails with the safe 503; logs show category `auth`; no fallback. |
+| Configuration                              | Behaviour                                                                                |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| Selected provider's key missing            | The API (and `pnpm dev`) refuses to start and names the missing variable, never a value. |
+| `LLM_FALLBACK_PROVIDER` empty (default)    | Normal operation on `LLM_PROVIDER`; a retryable failure returns the safe 503.            |
+| `LLM_FALLBACK_PROVIDER` set                | Its key is required too; it must differ from `LLM_PROVIDER`.                             |
+| Other providers' keys set but not selected | Ignored: never called.                                                                   |
+| Invalid key for the selected provider      | Every question fails with the safe 503; logs show category `auth`; no fallback.          |
 
 ### Provider terms: what to know before choosing a tier
 
@@ -408,9 +426,14 @@ violations" of its policies (the terms give no number of days).
 including unpaid quota, for users there, and allow only Paid Services when making API clients
 available to users there.
 
-**OpenAI API (fallback).** "Data sent to the OpenAI API is not used to train or improve OpenAI
+**OpenAI API.** "Data sent to the OpenAI API is not used to train or improve OpenAI
 models (unless you explicitly opt in)"; abuse-monitoring logs are "retained for up to 30 days" by
 default. This app uses Chat Completions only and stores nothing on OpenAI's side.
+
+**Anthropic Claude API.** Its commercial data-use and retention terms have **not been verified**
+for this project. No claim is made about them; check Anthropic's commercial terms and privacy
+documentation before processing sensitive documents. This app uses the Messages API only and
+stores nothing on Anthropic's side.
 
 **Voyage AI.** Its data-use and retention terms have **not been verified** for this project
 (PLAN.md V1). No claim is made about them; check them before processing sensitive documents.
@@ -452,32 +475,33 @@ correctness, lifecycle checks.
 ```sh
 pnpm eval                                      # mocked providers (free, deterministic)
 pnpm eval:live -- --dry-run                    # print the live request plan; send nothing
-pnpm eval:live                                 # Voyage + Gemini (real requests)
-pnpm eval:live -- --embedder=lexical           # Gemini only; mocked lexical embeddings
+pnpm eval:live                                 # Voyage + LLM_PROVIDER (real requests)
+pnpm eval:live -- --embedder=lexical           # LLM only; mocked lexical embeddings
 ```
 
 Mocked results validate the dataset and pipeline and are **not** model accuracy; the live run is.
 Results, including what was and was not measured live, are in
 [apps/api/eval/README.md](apps/api/eval/README.md).
 
-Live smoke tests (optional, real APIs, not part of `pnpm test`): `pnpm smoke:llm` (Gemini only by
-default; `-- --dry-run`, `-- --minimal`, `-- --provider=both`) and `pnpm smoke:voyage`. OpenAI is
-never called by any script unless explicitly selected.
+Live smoke tests (optional, real APIs, not part of `pnpm test`): `pnpm smoke:llm` (the configured
+`LLM_PROVIDER` only by default; `-- --dry-run`, `-- --minimal`, `-- --provider=anthropic` and so on)
+and `pnpm smoke:voyage`. No script calls a provider other than the configured one unless it is
+explicitly selected, and the live evaluation calls the fallback only with `--allow-fallback`.
 
 ## Architecture decisions and trade-offs
 
-| Decision                                                     | Why                                                                                      | Trade-off                                                                                           |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| One PostgreSQL for data, vectors, full-text, sessions, queue | One transaction can change state and enqueue jobs; RLS covers everything; one backup     | pgvector/HNSW scale limits; no dedicated vector database features                                   |
-| RLS forced on every table, runtime role checked at startup   | Isolation holds even if application code forgets a `WHERE user_id`                       | Every query runs in a transaction with user context; maintenance needs `SECURITY DEFINER` functions |
-| Jobs enqueued in the same transaction (pg-boss)              | No orphan versions or lost jobs; reconciliation is a safety net, not the mechanism       | Tied to PostgreSQL                                                                                  |
-| `current_version_id` is the only searchable version          | Atomic switch: answers never mix versions                                                | A replacement needs storage for both versions until activation                                      |
-| Hybrid retrieval + RRF, no reranker                          | Exact terms (SKUs, codes) via full-text, meaning via vectors; cheap and explainable      | No cross-encoder precision; top-10 limits whole-document questions                                  |
-| Block-level citations validated in code                      | The model can only point at blocks it was given; quotes and pages come from the database | Model must produce structured JSON; invalid pointers are dropped, not repaired                      |
-| Deterministic + LLM support checking; remove, don't warn     | "A wrong answer is worse than no answer"                                                 | Some correct statements are removed (false negatives); automated checking is not proof              |
-| Redact answers (and quoting questions) on replace/delete     | Nothing derived from removed content stays visible                                       | Heuristic quote detection (see limitations)                                                         |
-| Gemini primary, OpenAI fallback only on retryable failures   | Cost and a single data path in normal operation; resilience to rate limits               | A fallback answer may differ in style; OpenAI also receives data when it is used                    |
-| Local disk storage behind an adapter, database-only Docker   | Simple local setup                                                                       | Not deployable as-is to multi-instance hosting without an object-store adapter                      |
+| Decision                                                                                  | Why                                                                                      | Trade-off                                                                                                                       |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| One PostgreSQL for data, vectors, full-text, sessions, queue                              | One transaction can change state and enqueue jobs; RLS covers everything; one backup     | pgvector/HNSW scale limits; no dedicated vector database features                                                               |
+| RLS forced on every table, runtime role checked at startup                                | Isolation holds even if application code forgets a `WHERE user_id`                       | Every query runs in a transaction with user context; maintenance needs `SECURITY DEFINER` functions                             |
+| Jobs enqueued in the same transaction (pg-boss)                                           | No orphan versions or lost jobs; reconciliation is a safety net, not the mechanism       | Tied to PostgreSQL                                                                                                              |
+| `current_version_id` is the only searchable version                                       | Atomic switch: answers never mix versions                                                | A replacement needs storage for both versions until activation                                                                  |
+| Hybrid retrieval + RRF, no reranker                                                       | Exact terms (SKUs, codes) via full-text, meaning via vectors; cheap and explainable      | No cross-encoder precision; top-10 limits whole-document questions                                                              |
+| Block-level citations validated in code                                                   | The model can only point at blocks it was given; quotes and pages come from the database | Model must produce structured JSON; invalid pointers are dropped, not repaired                                                  |
+| Deterministic + LLM support checking; remove, don't warn                                  | "A wrong answer is worse than no answer"                                                 | Some correct statements are removed (false negatives); automated checking is not proof                                          |
+| Redact answers (and quoting questions) on replace/delete                                  | Nothing derived from removed content stays visible                                       | Heuristic quote detection (see limitations)                                                                                     |
+| One selectable LLM (`LLM_PROVIDER`: Gemini, OpenAI or Claude), optional explicit fallback | One data path in normal operation; operators pick the provider and terms they accept     | A fallback answer may differ in style; the fallback provider also receives data when it is used; only Gemini was evaluated live |
+| Local disk storage behind an adapter, database-only Docker                                | Simple local setup                                                                       | Not deployable as-is to multi-instance hosting without an object-store adapter                                                  |
 
 ## Limitations and known risks
 

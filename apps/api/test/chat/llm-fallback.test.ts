@@ -2,11 +2,11 @@
 // OpenAI is called only after a retryable Gemini failure, once, and never when Gemini succeeds.
 // Uses scripted endpoints (no SDK) for the policy matrix and the real factory with a stubbed
 // global fetch to prove the production wiring.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderErrorCategory } from '../../src/providers/errors.js';
 import { ContractLlmProvider, type LlmOperation } from '../../src/providers/llm/contract.js';
 import { FallbackLlmProvider } from '../../src/providers/llm/fallback.js';
-import { createLlmProvider } from '../../src/providers/llm/index.js';
+import { createLlmProvider, llmSelection } from '../../src/providers/llm/index.js';
 import { LlmError, type LlmProvider, type Passage } from '../../src/providers/llm/types.js';
 import { chatEnvSchema, parseEnv } from '../../src/config/env.js';
 import { ScriptedChatModel, memoryLogger, ok, providerError } from '../helpers/llm.js';
@@ -220,9 +220,18 @@ describe('fallback replies are parsed by the same contract', () => {
 });
 
 describe('createLlmProvider: production wiring (stubbed global fetch)', () => {
+  beforeEach(() => {
+    // The Anthropic SDK honours ANTHROPIC_BASE_URL; these tests assert the real API hosts.
+    vi.stubEnv('ANTHROPIC_BASE_URL', '');
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
+
+  const GEMINI = 'generativelanguage.googleapis.com';
+  const OPENAI = 'api.openai.com';
+  const ANTHROPIC = 'api.anthropic.com';
 
   const geminiOk = {
     candidates: [{ content: { role: 'model', parts: [{ text: 'q' }] }, finishReason: 'STOP' }],
@@ -240,21 +249,35 @@ describe('createLlmProvider: production wiring (stubbed global fetch)', () => {
       },
     ],
   };
+  const anthropicOk = {
+    id: 'msg_1',
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-opus-5-5',
+    content: [{ type: 'text', text: 'q' }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    usage: { input_tokens: 1, output_tokens: 1 },
+  };
+  const OK: Record<string, unknown> = {
+    [GEMINI]: geminiOk,
+    [OPENAI]: openaiOk,
+    [ANTHROPIC]: anthropicOk,
+  };
 
-  function stubFetch(geminiStatus: number): string[] {
+  /** Every host answers 200 except those given a status. Records the hosts called, in order. */
+  function stubFetch(statuses: Record<string, number> = {}): string[] {
     const hosts: string[] = [];
     vi.stubGlobal('fetch', (input: string | URL | Request) => {
       const url = new URL(
         typeof input === 'string' ? input : input instanceof URL ? input : input.url,
       );
       hosts.push(url.host);
+      const status = statuses[url.host] ?? 200;
       const body =
-        url.host === 'generativelanguage.googleapis.com'
-          ? geminiStatus === 200
-            ? geminiOk
-            : { error: { code: geminiStatus, message: 'x', status: 'RESOURCE_EXHAUSTED' } }
-          : openaiOk;
-      const status = url.host === 'generativelanguage.googleapis.com' ? geminiStatus : 200;
+        status === 200
+          ? OK[url.host]
+          : { error: { code: status, message: 'x', status: 'RESOURCE_EXHAUSTED', type: 'x' } };
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status,
@@ -268,29 +291,115 @@ describe('createLlmProvider: production wiring (stubbed global fetch)', () => {
   const env = (extra: Record<string, string> = {}) =>
     parseEnv(chatEnvSchema, { VOYAGE_API_KEY: 'v', GEMINI_API_KEY: 'g', ...extra });
 
-  it('Gemini is called first; OpenAI is not called when Gemini succeeds', async () => {
-    const hosts = stubFetch(200);
-    const llm = createLlmProvider(env({ OPENAI_API_KEY: 'o' }), memoryLogger().logger);
+  it('default: Gemini only; other keys in the environment are never used', async () => {
+    const hosts = stubFetch();
+    const llm = createLlmProvider(
+      env({ OPENAI_API_KEY: 'o', ANTHROPIC_API_KEY: 'a' }),
+      memoryLogger().logger,
+    );
     expect(llm.model).toBe('gemini-3.5-flash-lite');
-    await llm.rewriteQuery({ history: [], question: 'q' });
-    expect(hosts).toEqual(['generativelanguage.googleapis.com']);
-  });
-
-  it('Gemini 429: exactly one Gemini call, then exactly one OpenAI call (no SDK retries)', async () => {
-    const hosts = stubFetch(429);
-    const llm = createLlmProvider(env({ OPENAI_API_KEY: 'o' }), memoryLogger().logger);
     const out = await llm.rewriteQuery({ history: [], question: 'q' });
-    expect(out).toMatchObject({ provider: 'openai', fallbackUsed: true });
-    expect(hosts).toEqual(['generativelanguage.googleapis.com', 'api.openai.com']);
+    expect(out).toMatchObject({ provider: 'gemini', fallbackUsed: false });
+    expect(hosts).toEqual([GEMINI]);
   });
 
-  it('without OPENAI_API_KEY no OpenAI client exists: Gemini 429 is returned after one call', async () => {
-    const hosts = stubFetch(429);
-    const llm = createLlmProvider(env(), memoryLogger().logger);
+  it.each([
+    ['openai', { OPENAI_API_KEY: 'o' }, OPENAI, 'gpt-4o-mini'],
+    ['anthropic', { ANTHROPIC_API_KEY: 'a' }, ANTHROPIC, 'claude-opus-5-5'],
+  ])(
+    'LLM_PROVIDER=%s handles every operation, with no Gemini key at all',
+    async (provider, key, host, model) => {
+      const hosts = stubFetch();
+      const llm = createLlmProvider(
+        parseEnv(chatEnvSchema, { VOYAGE_API_KEY: 'v', LLM_PROVIDER: provider, ...key }),
+        memoryLogger().logger,
+      );
+      expect(llm.model).toBe(model);
+      const out = await llm.rewriteQuery({ history: [], question: 'q' });
+      expect(out).toMatchObject({ provider, fallbackUsed: false });
+      expect(hosts).toEqual([host]);
+    },
+  );
+
+  it('a key alone does not create a fallback: Gemini 429 is returned after one call', async () => {
+    const hosts = stubFetch({ [GEMINI]: 429 });
+    const llm = createLlmProvider(env({ OPENAI_API_KEY: 'o' }), memoryLogger().logger);
     await expect(llm.rewriteQuery({ history: [], question: 'q' })).rejects.toMatchObject({
       provider: 'gemini',
       category: 'rate_limited',
     });
-    expect(hosts).toEqual(['generativelanguage.googleapis.com']);
+    expect(hosts).toEqual([GEMINI]);
+  });
+
+  it('explicit OpenAI fallback: Gemini first, never OpenAI when Gemini succeeds', async () => {
+    const hosts = stubFetch();
+    const llm = createLlmProvider(
+      env({ OPENAI_API_KEY: 'o', LLM_FALLBACK_PROVIDER: 'openai' }),
+      memoryLogger().logger,
+    );
+    await llm.rewriteQuery({ history: [], question: 'q' });
+    expect(hosts).toEqual([GEMINI]);
+  });
+
+  it('explicit OpenAI fallback, Gemini 429: one Gemini call, then one OpenAI call (no SDK retries)', async () => {
+    const hosts = stubFetch({ [GEMINI]: 429 });
+    const llm = createLlmProvider(
+      env({ OPENAI_API_KEY: 'o', LLM_FALLBACK_PROVIDER: 'openai' }),
+      memoryLogger().logger,
+    );
+    const out = await llm.rewriteQuery({ history: [], question: 'q' });
+    expect(out).toMatchObject({ provider: 'openai', fallbackUsed: true });
+    expect(hosts).toEqual([GEMINI, OPENAI]);
+  });
+
+  it('Claude primary with Gemini fallback: Anthropic 529 (overloaded) falls back once', async () => {
+    const hosts = stubFetch({ [ANTHROPIC]: 529 });
+    const llm = createLlmProvider(
+      parseEnv(chatEnvSchema, {
+        VOYAGE_API_KEY: 'v',
+        LLM_PROVIDER: 'anthropic',
+        ANTHROPIC_API_KEY: 'a',
+        LLM_FALLBACK_PROVIDER: 'gemini',
+        GEMINI_API_KEY: 'g',
+      }),
+      memoryLogger().logger,
+    );
+    const out = await llm.rewriteQuery({ history: [], question: 'q' });
+    expect(out).toMatchObject({ provider: 'gemini', fallbackUsed: true });
+    expect(hosts).toEqual([ANTHROPIC, GEMINI]);
+  });
+
+  it('Claude authentication failure (401) never falls back', async () => {
+    const hosts = stubFetch({ [ANTHROPIC]: 401 });
+    const llm = createLlmProvider(
+      parseEnv(chatEnvSchema, {
+        VOYAGE_API_KEY: 'v',
+        LLM_PROVIDER: 'anthropic',
+        ANTHROPIC_API_KEY: 'a',
+        LLM_FALLBACK_PROVIDER: 'openai',
+        OPENAI_API_KEY: 'o',
+      }),
+      memoryLogger().logger,
+    );
+    await expect(llm.rewriteQuery({ history: [], question: 'q' })).rejects.toMatchObject({
+      provider: 'anthropic',
+      category: 'auth',
+    });
+    expect(hosts).toEqual([ANTHROPIC]);
+  });
+
+  it('llmSelection reports names and models only', () => {
+    expect(llmSelection(env())).toEqual({
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      fallback: null,
+    });
+    expect(
+      llmSelection(env({ LLM_FALLBACK_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'a-secret' })),
+    ).toEqual({
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      fallback: { provider: 'anthropic', model: 'claude-opus-5-5' },
+    });
   });
 });

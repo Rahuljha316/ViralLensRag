@@ -17,18 +17,19 @@ import {
  * Primary/fallback policy (provider migration, before M6). ONE policy for every LLM operation
  * (query rewrite, answer generation, support checking):
  *
- * - Every call goes to the primary provider (Gemini) first. When it succeeds, the fallback is
- *   never called: not in parallel, not proactively, not to "compare".
- * - The fallback (OpenAI) is called once, only when the primary failed with a RETRYABLE provider
- *   failure: rate limit / quota exhausted (429), timeout, temporary network failure, or 5xx /
- *   temporary unavailability.
+ * - Every call goes to the primary provider (LLM_PROVIDER) first. When it succeeds, the fallback
+ *   is never called: not in parallel, not proactively, not to "compare".
+ * - The fallback exists only when LLM_FALLBACK_PROVIDER names one. It is called once, only when
+ *   the primary failed with a RETRYABLE provider failure: rate limit / quota exhausted (429),
+ *   timeout, temporary network failure, or 5xx / temporary unavailability.
  * - Permanent failures (authentication, invalid model or configuration, malformed or rejected
  *   requests, unclassifiable errors) are NOT retried elsewhere: they would fail the same way, and
  *   hiding a misconfigured primary behind a silent fallback would spend the fallback's quota on
  *   every request. They surface as the existing safe 503.
  * - A reply that arrived but is unusable (refusal, truncation, malformed JSON) is not a provider
  *   failure: it goes back to the chat module, whose existing handling applies.
- * - No fallback configured (no OPENAI_API_KEY): the primary's error is returned as is.
+ * - No fallback configured (LLM_FALLBACK_PROVIDER empty, the default): the primary's error is
+ *   returned as is.
  * - Fallback failure: its LlmError propagates; the chat module answers with the existing safe
  *   error (503, nothing saved).
  * - A client abort is never a reason to fall back.
@@ -52,7 +53,7 @@ export function isFallbackEligible(err: unknown): boolean {
   return err instanceof LlmError && RETRYABLE.has(err.category);
 }
 
-/** An LlmProvider with a provider name (`gemini`, `openai`) for logs and metadata. */
+/** An LlmProvider with a provider name (`gemini`, `openai`, `anthropic`) for logs and metadata. */
 export interface NamedLlmProvider extends LlmProvider {
   readonly provider: string;
 }
@@ -68,7 +69,7 @@ export class FallbackLlmProvider implements LlmProvider {
 
   constructor(
     private readonly primary: NamedLlmProvider,
-    /** Null when no fallback is configured (OPENAI_API_KEY absent). */
+    /** Null when no fallback is configured (LLM_FALLBACK_PROVIDER empty). */
     private readonly fallback: NamedLlmProvider | null,
     private readonly logger: Logger,
   ) {

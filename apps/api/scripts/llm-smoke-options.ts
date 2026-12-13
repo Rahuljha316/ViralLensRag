@@ -2,12 +2,14 @@
  * Command-line options of `pnpm smoke:llm` (scripts/llm-smoke.ts), kept free of SDK imports so
  * they can be unit-tested without any provider call.
  *
- * OpenAI is NEVER called unless it is explicitly selected with `--provider=openai` or
- * `--provider=both`: an OPENAI_API_KEY in .env (which enables the runtime fallback) is not, on
- * its own, a reason for the smoke test to spend OpenAI quota.
+ * Only the configured provider (LLM_PROVIDER, default Gemini) is called by default. Any other
+ * provider is called only when explicitly named with `--provider=...`: a key in .env (or a
+ * configured fallback) is not, on its own, a reason for the smoke test to spend that provider's
+ * quota.
  */
 
-export type SmokeProvider = 'gemini' | 'openai';
+export const SMOKE_PROVIDERS = ['gemini', 'openai', 'anthropic'] as const;
+export type SmokeProvider = (typeof SMOKE_PROVIDERS)[number];
 export type SmokeOperation = 'rewrite' | 'answer' | 'support';
 
 export interface SmokeOptions {
@@ -19,25 +21,52 @@ export interface SmokeOptions {
 
 export const SMOKE_USAGE = `Usage: pnpm smoke:llm [-- options]
 
-  (no options)          Gemini only: rewrite, answer and support check (3 requests).
-  --minimal             Gemini only: one structured-JSON answer request (1 request).
-  --provider=gemini     Default.
-  --provider=openai     OpenAI only (explicit opt-in; needs OPENAI_API_KEY).
-  --provider=both       Gemini, then OpenAI.
-  --dry-run             Print the request plan and estimated tokens; send nothing.`;
+  (no options)             The configured LLM_PROVIDER (default gemini): rewrite, answer and
+                           support check (3 requests).
+  --minimal                One structured-JSON answer request per provider (1 request).
+  --provider=NAME[,NAME]   gemini, openai and/or anthropic instead (explicit opt-in; each needs
+                           its key: GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY).
+  --provider=both          gemini, then openai (kept for compatibility).
+  --provider=all           gemini, openai, then anthropic.
+  --dry-run                Print the request plan and estimated tokens; send nothing.`;
 
 export class SmokeArgsError extends Error {
   override readonly name = 'SmokeArgsError';
 }
 
-const PROVIDER_CHOICES: Record<string, readonly SmokeProvider[]> = {
-  gemini: ['gemini'],
-  openai: ['openai'],
+const ALIASES: Record<string, readonly SmokeProvider[]> = {
   both: ['gemini', 'openai'],
+  all: SMOKE_PROVIDERS,
 };
 
-export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
-  let providers: readonly SmokeProvider[] = ['gemini'];
+function isSmokeProvider(value: string): value is SmokeProvider {
+  return (SMOKE_PROVIDERS as readonly string[]).includes(value);
+}
+
+function parseProviders(value: string, arg: string): readonly SmokeProvider[] {
+  const alias = ALIASES[value];
+  if (alias) return alias;
+  const names = value.split(',').filter(Boolean);
+  if (names.length === 0) throw new SmokeArgsError(`no provider in ${arg}`);
+  const out: SmokeProvider[] = [];
+  for (const name of names) {
+    if (!isSmokeProvider(name)) throw new SmokeArgsError(`unknown provider in ${arg}`);
+    if (!out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * `defaultProvider` is the configured LLM_PROVIDER (gemini when unset or not a known provider,
+ * matching the API's default).
+ */
+export function parseSmokeArgs(
+  argv: readonly string[],
+  defaultProvider: string | undefined = 'gemini',
+): SmokeOptions {
+  let providers: readonly SmokeProvider[] = [
+    defaultProvider && isSmokeProvider(defaultProvider) ? defaultProvider : 'gemini',
+  ];
   let minimal = false;
   let dryRun = false;
   for (const arg of argv) {
@@ -45,9 +74,7 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     if (arg === '--minimal') minimal = true;
     else if (arg === '--dry-run') dryRun = true;
     else if (arg.startsWith('--provider=')) {
-      const choice = PROVIDER_CHOICES[arg.slice('--provider='.length)];
-      if (!choice) throw new SmokeArgsError(`unknown provider in ${arg}`);
-      providers = choice;
+      providers = parseProviders(arg.slice('--provider='.length), arg);
     } else throw new SmokeArgsError(`unknown option ${arg}`);
   }
   const operations: readonly SmokeOperation[] = minimal

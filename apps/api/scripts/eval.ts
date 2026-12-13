@@ -4,8 +4,9 @@
 //                                   Free and deterministic; validates the dataset and the pipeline.
 //                                   NOT a measure of model accuracy.
 //   pnpm eval:live -- --dry-run     Print the live request plan and token estimate; send nothing.
-//   pnpm eval:live                  Voyage + Gemini (real requests). OpenAI only with
-//                                   --allow-fallback (and OPENAI_API_KEY).
+//   pnpm eval:live                  Voyage + the configured LLM_PROVIDER (default Gemini), real
+//                                   requests. The fallback provider only with --allow-fallback
+//                                   (and LLM_FALLBACK_PROVIDER set, with its key).
 //
 // Both run the real app, ingestion and chat pipeline against the rag_test database (migrate it
 // once with `pnpm db:reset:test`; `pnpm test` resets it again) and write a Markdown and JSON
@@ -13,7 +14,13 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chatConfigFromEnv } from '../src/config/appConfig.js';
-import { chatEnvSchema, loadDotenv, parseEnv, testDbEnvSchema } from '../src/config/env.js';
+import {
+  LLM_API_KEY_VARS,
+  chatEnvFields,
+  loadDotenv,
+  parseEnv,
+  testDbEnvSchema,
+} from '../src/config/env.js';
 import { createPool } from '../src/db/pool.js';
 import { createLogger } from '../src/logger.js';
 import { processDocument } from '../src/modules/ingestion/document.js';
@@ -21,8 +28,7 @@ import { extractPdf } from '../src/modules/ingestion/pdf/extract.js';
 import { VoyageEmbeddingProvider } from '../src/providers/embedding/voyage.js';
 import { ContractLlmProvider } from '../src/providers/llm/contract.js';
 import { FallbackLlmProvider } from '../src/providers/llm/fallback.js';
-import { GeminiChatModel } from '../src/providers/llm/gemini.js';
-import { OpenAiChatModel } from '../src/providers/llm/openai.js';
+import { createChatModel, llmSelection } from '../src/providers/llm/index.js';
 import {
   ANSWER_SYSTEM_PROMPT,
   REWRITE_SYSTEM_PROMPT,
@@ -69,10 +75,12 @@ const only = options.only ?? undefined;
 
 // Live settings: the same retrieval and LLM configuration as the API. Keys are optional here
 // so a dry run works without them; a real live run checks them below.
-const chatEnv = parseEnv(
-  chatEnvSchema.partial({ VOYAGE_API_KEY: true, GEMINI_API_KEY: true }),
-  process.env,
-);
+const chatEnv = parseEnv(chatEnvFields.partial({ VOYAGE_API_KEY: true }), process.env);
+const selection = llmSelection(chatEnv);
+const llmName = `${selection.provider} (${selection.model})`;
+const fallbackName = selection.fallback
+  ? `${selection.fallback.provider} (${selection.fallback.model})`
+  : null;
 const chatConfig = chatConfigFromEnv(chatEnv as Parameters<typeof chatConfigFromEnv>[0]);
 
 /** Chunks each uploaded document produces (local extraction only; nothing is sent). */
@@ -159,13 +167,13 @@ if (options.dryRun) {
     console.log('  Voyage: none (--embedder=lexical: mocked lexical embeddings, local)');
   }
   console.log(
-    `  Gemini (${chatEnv.GEMINI_MODEL}): ${plan.requests.total} requests expected (${plan.requests.answer} answers, up to ${plan.requests.support} support checks, ${plan.requests.rewrite} rewrites); at most ${plan.maxRequests} with format and 503 retries`,
+    `  LLM ${llmName}: ${plan.requests.total} requests expected (${plan.requests.answer} answers, up to ${plan.requests.support} support checks, ${plan.requests.rewrite} rewrites); at most ${plan.maxRequests} with format and 503 retries`,
   );
   console.log(
-    `  Gemini tokens (upper estimate): ~${plan.inputTokens} input, ~${plan.outputTokens} visible output (plus any model thinking tokens)`,
+    `  LLM tokens (upper estimate): ~${plan.inputTokens} input, ~${plan.outputTokens} visible output (plus any model thinking tokens)`,
   );
   console.log(
-    `  OpenAI: ${options.allowFallback ? 'only after a retryable Gemini failure (--allow-fallback)' : 'never (no --allow-fallback)'}`,
+    `  Fallback: ${!fallbackName ? 'none (LLM_FALLBACK_PROVIDER not set)' : options.allowFallback ? `${fallbackName}, only after a retryable failure (--allow-fallback)` : `${fallbackName} is configured but never called (no --allow-fallback)`}`,
   );
   console.log(
     `  Pacing: ${options.delayMs} ms between questions; ${options.retries} retr${options.retries === 1 ? 'y' : 'ies'} after ${options.retryDelayMs} ms on 503`,
@@ -180,19 +188,25 @@ let usage: { lines(): string[] }[] = [];
 let llmLabel: string;
 if (options.live) {
   const voyageKey = process.env.VOYAGE_API_KEY ?? '';
-  const geminiKey = process.env.GEMINI_API_KEY ?? '';
-  const openaiKey = process.env.OPENAI_API_KEY ?? '';
+  const primaryKeyVar = LLM_API_KEY_VARS[selection.provider];
   const missing = [
     options.embedder === 'voyage' && !voyageKey && 'VOYAGE_API_KEY',
-    !geminiKey && 'GEMINI_API_KEY',
+    !chatEnv[primaryKeyVar] && primaryKeyVar,
   ].filter(Boolean);
   if (missing.length) {
     console.error(`${missing.join(' and ')} not set. Nothing was sent.`);
     process.exit(2);
   }
-  if (options.allowFallback && !openaiKey) {
-    console.error('--allow-fallback needs OPENAI_API_KEY. Nothing was sent.');
+  if (options.allowFallback && !selection.fallback) {
+    console.error('--allow-fallback needs LLM_FALLBACK_PROVIDER. Nothing was sent.');
     process.exit(2);
+  }
+  if (selection.fallback && options.allowFallback) {
+    const fallbackKeyVar = LLM_API_KEY_VARS[selection.fallback.provider];
+    if (!chatEnv[fallbackKeyVar]) {
+      console.error(`--allow-fallback needs ${fallbackKeyVar}. Nothing was sent.`);
+      process.exit(2);
+    }
   }
   const voyage =
     options.embedder === 'voyage'
@@ -206,22 +220,19 @@ if (options.live) {
       : null;
   const timeoutMs = chatEnv.LLM_TIMEOUT_SECONDS * 1000;
   const limits = { maxOutputTokens: chatEnv.LLM_MAX_OUTPUT_TOKENS };
-  const gemini = new CountingChatModel(
-    new GeminiChatModel({ apiKey: geminiKey, model: chatEnv.GEMINI_MODEL, timeoutMs }),
-  );
-  const openai = options.allowFallback
-    ? new CountingChatModel(
-        new OpenAiChatModel({ apiKey: openaiKey, model: chatEnv.OPENAI_MODEL, timeoutMs }),
-      )
-    : null;
+  const primary = new CountingChatModel(createChatModel(selection.provider, chatEnv, timeoutMs));
+  const fallback =
+    options.allowFallback && selection.fallback
+      ? new CountingChatModel(createChatModel(selection.fallback.provider, chatEnv, timeoutMs))
+      : null;
   embedder = voyage ?? new LexicalHashEmbedder();
   llm = new FallbackLlmProvider(
-    new ContractLlmProvider(gemini, limits),
-    openai ? new ContractLlmProvider(openai, limits) : null,
+    new ContractLlmProvider(primary, limits),
+    fallback ? new ContractLlmProvider(fallback, limits) : null,
     createLogger('silent'),
   );
-  usage = [...(voyage ? [voyage] : []), gemini, ...(openai ? [openai] : [])];
-  llmLabel = `${chatEnv.GEMINI_MODEL} (Gemini)${openai ? `, fallback ${chatEnv.OPENAI_MODEL} (OpenAI)` : ', no fallback'}`;
+  usage = [...(voyage ? [voyage] : []), primary, ...(fallback ? [fallback] : [])];
+  llmLabel = `${llmName}${fallback ? `, fallback ${fallbackName}` : ', no fallback'}`;
 } else {
   embedder = new LexicalHashEmbedder();
   oracle = new OracleLlm();
@@ -277,7 +288,7 @@ try {
         ? [
             ...(options.embedder === 'lexical'
               ? [
-                  'LLM LIVE, embeddings MOCKED: retrieval used the lexical hashing embedder (eval/mocks.ts), not Voyage. Retrieval metrics are the lexical proxy; generation, citation, abstention and conflict metrics are real Gemini behaviour on those passages.',
+                  'LLM LIVE, embeddings MOCKED: retrieval used the lexical hashing embedder (eval/mocks.ts), not Voyage. Retrieval metrics are the lexical proxy; generation, citation, abstention and conflict metrics are real LLM behaviour on those passages.',
                 ]
               : []),
             `Retrieval: top-k ${chatConfig.topK}, ${chatConfig.candidates} candidates per retriever, RRF k ${chatConfig.rrfK}, early-exit floor ${chatConfig.minSimilarity}`,

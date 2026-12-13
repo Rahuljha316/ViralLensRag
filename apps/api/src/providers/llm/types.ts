@@ -6,7 +6,7 @@ import {
 
 /**
  * LLM provider (PLAN.md §4, §12). The interface is in domain terms so the chat flow can be
- * tested with a fake. Gemini (primary) and OpenAI (fallback) both implement it through the shared
+ * tested with a fake. The Gemini, OpenAI and Anthropic adapters all implement it through the shared
  * structured-output contract in contract.ts; fallback.ts applies the primary/fallback policy.
  */
 
@@ -51,7 +51,7 @@ export interface GeneratedAnswer {
   stopReason: LlmStopReason;
   /** The model that produced the returned text (differs from the primary one after a fallback). */
   model: string;
-  /** Safe metadata: the provider that produced the reply (`gemini`, `openai`). */
+  /** Safe metadata: the provider that produced the reply (`gemini`, `openai`, `anthropic`). */
   provider?: string;
   /** Safe metadata: true when the primary provider failed and the fallback answered. */
   fallbackUsed?: boolean;
@@ -131,7 +131,7 @@ export interface LlmProvider {
  */
 export class LlmError extends Error {
   override readonly name = 'LlmError';
-  /** `gemini`, `openai`; undefined for errors raised outside an adapter (test fakes). */
+  /** `gemini`, `openai`, `anthropic`; undefined for errors raised outside an adapter (test fakes). */
   readonly provider: string | undefined;
   readonly category: ProviderErrorCategory;
   /** The provider's request id, for support; never request or response content. */

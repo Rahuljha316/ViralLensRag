@@ -27,8 +27,8 @@ import {
 /**
  * The provider-neutral contract (PLAN.md §4, §12). Every LLM operation is one system prompt, one
  * user message and, for answers and support checks, a JSON schema the reply must satisfy. The
- * prompts, schemas and response parsing live HERE, once, so Gemini and OpenAI are held to
- * identical contracts; an adapter (gemini.ts, openai.ts) only sends a `ChatRequest` with its SDK
+ * prompts, schemas and response parsing live HERE, once, so every provider is held to
+ * identical contracts; an adapter (gemini.ts, openai.ts, anthropic.ts) only sends a `ChatRequest` with its SDK
  * and reports the reply's text, stop reason and model. SDK-specific response handling never
  * leaves the adapter, and a fallback reply is parsed by exactly the same code as a primary one.
  */
@@ -63,7 +63,7 @@ export interface ChatResponse {
  * aborts. They must not retry on their own (no quota spent on automatic retries).
  */
 export interface ChatModel {
-  /** `gemini`, `openai`. */
+  /** `gemini`, `openai`, `anthropic`. */
   readonly provider: string;
   readonly model: string;
   complete(req: ChatRequest, opts?: LlmCallOptions): Promise<ChatResponse>;

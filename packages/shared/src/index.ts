@@ -5,3 +5,4 @@ export * from './auth.ts';
 export * from './chat.ts';
 export * from './documents.ts';
 export * from './errors.ts';
+export * from './providers.ts';

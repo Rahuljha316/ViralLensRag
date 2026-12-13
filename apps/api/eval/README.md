@@ -79,8 +79,8 @@ pnpm eval:live -- --only=followup-region       # a subset
 
 The mocked run is also part of `pnpm test` (`test/eval/eval-mocked.test.ts`), which asserts the
 dataset anchors, citation validity, zero stale retrieval, every lifecycle check and abstention.
-Live runs pace questions 6 s apart, retry a 503 once after 30 s, never call OpenAI unless
-`--allow-fallback` is given, and print request counts and estimated tokens at the end.
+Live runs pace questions 6 s apart, retry a 503 once after 30 s, never call the configured
+fallback provider unless `--allow-fallback` is given, and print request counts and estimated tokens at the end.
 
 ## Results
 

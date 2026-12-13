@@ -9,7 +9,7 @@ import { safeError, startupErrorMessage } from './logging/safeError.js';
 import { purgeExpiredSessions } from './modules/auth/repository.js';
 import { JobSender, createBoss, ensureQueues } from './modules/jobs/boss.js';
 import { createEmbeddingProvider } from './providers/embedding/index.js';
-import { createLlmProvider } from './providers/llm/index.js';
+import { createLlmProvider, llmSelection } from './providers/llm/index.js';
 import { LocalDiskStorage } from './storage/LocalDiskStorage.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
@@ -17,16 +17,15 @@ const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 async function main(): Promise<void> {
   loadDotenv();
   const env = parseEnv(httpEnvSchema);
-  // Question answering needs VOYAGE_API_KEY and GEMINI_API_KEY; OPENAI_API_KEY (fallback only) is
-  // optional.
+  // Question answering needs VOYAGE_API_KEY and the key of the selected LLM provider
+  // (LLM_PROVIDER, default gemini), plus the fallback's key only if LLM_FALLBACK_PROVIDER is set.
   const chatEnv = parseEnv(chatEnvSchema);
   const logger = createLogger(env.LOG_LEVEL);
+  const llm = llmSelection(chatEnv);
   logger.info(
     {
-      llmPrimary: { provider: 'gemini', model: chatEnv.GEMINI_MODEL },
-      llmFallback: chatEnv.OPENAI_API_KEY
-        ? { provider: 'openai', model: chatEnv.OPENAI_MODEL }
-        : null,
+      llmPrimary: { provider: llm.provider, model: llm.model },
+      llmFallback: llm.fallback,
     },
     'llm providers configured',
   );
@@ -51,6 +50,11 @@ async function main(): Promise<void> {
     jobs: new JobSender(boss),
     embedder: createEmbeddingProvider(chatEnv),
     llm: createLlmProvider(chatEnv, logger),
+    providers: {
+      embeddings: 'voyage',
+      llm: llm.provider,
+      llmFallback: llm.fallback?.provider ?? null,
+    },
   });
   await verifier.warmUp();
 

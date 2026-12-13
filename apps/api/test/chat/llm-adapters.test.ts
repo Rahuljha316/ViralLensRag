@@ -1,10 +1,11 @@
-// Provider migration: the Gemini and OpenAI adapters against a stubbed HTTP layer (no network,
+// Provider migration and selection: the Gemini, OpenAI and Anthropic adapters against a stubbed HTTP layer (no network,
 // no key). Verifies the request each SDK sends, how replies and finish reasons are read, error
 // classification (which decides fallback eligibility), no automatic retries, timeouts and aborts.
 // This is NOT live validation of either provider: see `pnpm smoke:llm`.
 import { describe, expect, it } from 'vitest';
 import type { ChatRequest } from '../../src/providers/llm/contract.js';
 import { isFallbackEligible } from '../../src/providers/llm/fallback.js';
+import { AnthropicChatModel } from '../../src/providers/llm/anthropic.js';
 import { GeminiChatModel } from '../../src/providers/llm/gemini.js';
 import { OpenAiChatModel } from '../../src/providers/llm/openai.js';
 import { LlmError } from '../../src/providers/llm/types.js';
@@ -318,5 +319,151 @@ describe('OpenAI adapter', () => {
       return Promise.reject(new DOMException('aborted', 'AbortError'));
     });
     await expect(m.complete(REQ, { signal: ac.signal })).rejects.toBe(reason);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Anthropic
+// ---------------------------------------------------------------------------------------------
+
+function anthropicReply(
+  content: unknown[],
+  stop_reason: string | null = 'end_turn',
+  model = 'claude-test-20990101',
+) {
+  return {
+    id: 'msg_test',
+    type: 'message',
+    role: 'assistant',
+    model,
+    content,
+    stop_reason,
+    stop_sequence: null,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  };
+}
+
+function anthropic(respond: Parameters<typeof recordingFetch>[0], timeoutMs = 5000) {
+  const { fetch, calls } = recordingFetch(respond);
+  const m = new AnthropicChatModel({
+    apiKey: 'test-anthropic-key',
+    model: 'claude-test',
+    timeoutMs,
+    baseURL: 'http://anthropic.test',
+    fetch,
+  });
+  return { m, calls };
+}
+
+describe('Anthropic adapter', () => {
+  it('sends the system prompt, one user message, max_tokens and a JSON-schema output format', async () => {
+    const { m, calls } = anthropic(() =>
+      json(anthropicReply([{ type: 'text', text: '{"ok":true}' }])),
+    );
+    const out = await m.complete(REQ);
+    expect(out).toEqual({
+      text: '{"ok":true}',
+      stopReason: 'end_turn',
+      model: 'claude-test-20990101',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('http://anthropic.test/v1/messages');
+    // The configured key, sent by the SDK as a bearer token (never a key from elsewhere).
+    expect(calls[0]?.headers.authorization).toBe('Bearer test-anthropic-key');
+    expect(calls[0]?.body).toEqual({
+      model: 'claude-test',
+      max_tokens: 777,
+      system: 'SYSTEM PROMPT',
+      messages: [{ role: 'user', content: 'USER MESSAGE' }],
+      output_config: { format: { type: 'json_schema', schema: SCHEMA } },
+    });
+  });
+
+  it('plain-text operations send no output format, and no thinking or sampling settings', async () => {
+    const { m, calls } = anthropic(() => json(anthropicReply([{ type: 'text', text: 'q' }])));
+    await m.complete(PLAIN);
+    expect(calls[0]?.body).not.toHaveProperty('output_config');
+    expect(calls[0]?.body).not.toHaveProperty('thinking');
+    expect(calls[0]?.body).not.toHaveProperty('temperature');
+  });
+
+  it('reads text blocks only (thinking ignored) and maps stop reasons and refusals', async () => {
+    const thinking = { type: 'thinking', thinking: '', signature: 'sig' };
+    const cases: [unknown, string, string][] = [
+      [
+        anthropicReply([thinking, { type: 'text', text: 'a' }, { type: 'text', text: 'b' }]),
+        'ab',
+        'end_turn',
+      ],
+      [anthropicReply([{ type: 'text', text: '{"ok":' }], 'max_tokens'), '{"ok":', 'max_tokens'],
+      [
+        anthropicReply([{ type: 'text', text: 'x' }], 'model_context_window_exceeded'),
+        'x',
+        'max_tokens',
+      ],
+      [anthropicReply([{ type: 'text', text: 'partial' }], 'refusal'), '', 'refusal'],
+      [anthropicReply([{ type: 'text', text: 'x' }], 'pause_turn'), 'x', 'other'],
+      [anthropicReply([thinking], 'end_turn'), '', 'end_turn'],
+    ];
+    for (const [body, text, stopReason] of cases) {
+      const { m } = anthropic(() => json(body));
+      expect(await m.complete(REQ)).toMatchObject({ text, stopReason });
+    }
+  });
+
+  it.each([
+    [429, 'rate_limited', true],
+    [500, 'server_error', true],
+    [529, 'server_error', true],
+    [401, 'auth', false],
+    [403, 'auth', false],
+    [404, 'client_error', false],
+    [400, 'rejected_input', false],
+  ])('HTTP %i: category %s, transient %s; never retried', async (status, cat, transient) => {
+    const { m, calls } = anthropic(() =>
+      json({ type: 'error', error: { type: 'x', message: 'provider text' } }, status),
+    );
+    const err = await failure(m.complete(REQ));
+    expect(err).toMatchObject({ provider: 'anthropic', status, category: cat, transient });
+    expect(err.message).not.toContain('provider text');
+    expect(isFallbackEligible(err)).toBe(transient);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('network failures and timeouts are classified as retryable', async () => {
+    const { m } = anthropic(() => Promise.reject(new TypeError('fetch failed')));
+    expect(await failure(m.complete(REQ))).toMatchObject({ category: 'network', transient: true });
+    const slow = new AnthropicChatModel({
+      apiKey: 'k',
+      model: 'claude-test',
+      timeoutMs: 50,
+      baseURL: 'http://anthropic.test',
+      fetch: (_u: unknown, init?: RequestInit) =>
+        new Promise<Response>((_res, rej) => {
+          init?.signal?.addEventListener('abort', () => {
+            rej(new DOMException('aborted', 'AbortError'));
+          });
+        }),
+    });
+    expect(await failure(slow.complete(REQ))).toMatchObject({
+      category: 'timeout',
+      transient: true,
+    });
+  });
+
+  it("the caller's abort is rethrown as is", async () => {
+    const ac = new AbortController();
+    const reason = new Error('client went away');
+    const { m } = anthropic(() => {
+      ac.abort(reason);
+      return Promise.reject(new DOMException('aborted', 'AbortError'));
+    });
+    await expect(m.complete(REQ, { signal: ac.signal })).rejects.toBe(reason);
+  });
+
+  it('a large output limit is sent as is (the SDK does not refuse it as non-streaming)', async () => {
+    const { m, calls } = anthropic(() => json(anthropicReply([{ type: 'text', text: 'q' }])));
+    await m.complete({ ...PLAIN, maxOutputTokens: 64_000 });
+    expect(calls[0]?.body).toMatchObject({ max_tokens: 64_000 });
   });
 });

@@ -19,6 +19,7 @@ import {
   findListeningPids,
   formatConflicts,
   isInRepo,
+  missingProviderKeys,
   parseProcessTable,
   preflight,
   runningTracked,
@@ -208,6 +209,37 @@ describe('process tracking (pure)', () => {
     trackTree(known, t, 4000);
     assert.ok(!known.has(300));
     assert.deepEqual(runningTracked(known, t), [], 'the reused PID 200 is not ours either');
+  });
+});
+
+describe('required provider keys (pure)', () => {
+  test('default: Voyage and Gemini', () => {
+    assert.deepEqual(missingProviderKeys({}), ['VOYAGE_API_KEY', 'GEMINI_API_KEY']);
+    assert.deepEqual(missingProviderKeys({ VOYAGE_API_KEY: 'v', GEMINI_API_KEY: 'g' }), []);
+  });
+
+  test('only the key of the selected provider is required', () => {
+    assert.deepEqual(missingProviderKeys({ VOYAGE_API_KEY: 'v', LLM_PROVIDER: 'anthropic' }), [
+      'ANTHROPIC_API_KEY',
+    ]);
+    assert.deepEqual(
+      missingProviderKeys({ VOYAGE_API_KEY: 'v', LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'o' }),
+      [],
+    );
+  });
+
+  test('a fallback key is required only when a fallback is named', () => {
+    const base = { VOYAGE_API_KEY: 'v', GEMINI_API_KEY: 'g' };
+    assert.deepEqual(missingProviderKeys({ ...base, LLM_FALLBACK_PROVIDER: 'openai' }), [
+      'OPENAI_API_KEY',
+    ]);
+    assert.deepEqual(missingProviderKeys({ ...base, LLM_FALLBACK_PROVIDER: '' }), []);
+  });
+
+  test('an empty value counts as missing', () => {
+    assert.deepEqual(missingProviderKeys({ VOYAGE_API_KEY: '', GEMINI_API_KEY: 'g' }), [
+      'VOYAGE_API_KEY',
+    ]);
   });
 });
 

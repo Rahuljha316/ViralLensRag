@@ -21,6 +21,7 @@
     "demo:pdfs": "tsx scripts/write-demo-pdfs.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@app/shared": "workspace:*",
     "@google/genai": "^3.9.0",
     "@node-rs/argon2": "^2.2.2",

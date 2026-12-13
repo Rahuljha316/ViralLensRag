@@ -1,6 +1,7 @@
 import cookieParser from 'cookie-parser';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
+import type { ProvidersResponse } from '@app/shared';
 import type { Pool } from 'pg';
 import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
@@ -36,6 +37,11 @@ export interface AppDeps {
    */
   embedder?: EmbeddingProvider;
   llm?: LlmProvider;
+  /**
+   * Which providers receive document text, served at GET /api/meta/providers for the data-use
+   * notice (names only). The server always passes it; without it the route is absent.
+   */
+  providers?: ProvidersResponse;
 }
 
 export function createApp({
@@ -47,6 +53,7 @@ export function createApp({
   jobs,
   embedder,
   llm,
+  providers,
 }: AppDeps): {
   app: Express;
   verifier: CredentialVerifier;
@@ -85,6 +92,12 @@ export function createApp({
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
+  if (providers) {
+    // Public: shown on the signup page before an account exists. Provider names only.
+    app.get('/api/meta/providers', (_req, res) => {
+      res.json(providers);
+    });
+  }
   app.use('/api/auth', authRouter({ pool, config, hasher, verifier }));
   if (storage && jobs) {
     app.use('/api/documents', documentsRouter({ pool, config, storage, jobs, logger }));

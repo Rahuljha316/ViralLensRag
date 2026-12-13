@@ -3,8 +3,9 @@
  * prompt: questions, history and passages go in the user message, and the system prompt tells
  * the model to treat them as data. Kept free of timestamps and ids so the prefix is cacheable.
  *
- * Prompts and output schemas are shared by every LLM provider: Gemini and OpenAI receive the
- * same instructions and must satisfy the same structured output contract (contract.ts).
+ * Prompts and output schemas are shared by every LLM provider: Gemini, OpenAI and Anthropic
+ * receive the same instructions and must satisfy the same structured output contract
+ * (contract.ts).
  */
 
 export const ANSWER_SYSTEM_PROMPT = `You answer questions about the user's own documents. The user's message contains passages retrieved from those documents, followed by the question. Each passage has a numeric id and a title, and is split into numbered blocks (one sentence or one table row each).
@@ -135,7 +136,7 @@ export function answerUserMessage(
 
 /**
  * JSON schema of the answer's structured output. Every property is required and no others are
- * allowed, as OpenAI strict mode demands; Gemini accepts the same schema.
+ * allowed, as OpenAI strict mode and Anthropic structured outputs demand; Gemini accepts the same schema.
  */
 export const ANSWER_OUTPUT_SCHEMA = {
   type: 'object',
