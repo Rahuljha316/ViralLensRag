@@ -123,10 +123,16 @@ not been verified yet (PLAN.md V1).
 Not part of `pnpm test`. They send a few small requests with fictional content:
 
 ```sh
-pnpm smoke:llm      # Gemini, and OpenAI if OPENAI_API_KEY is set: rewrite, cited answer, support check
-pnpm smoke:voyage   # Voyage embeddings and a real ingest of a small fixture PDF
+pnpm smoke:llm                     # Gemini only: rewrite, cited answer, support check (3 requests)
+pnpm smoke:llm -- --minimal        # Gemini only: one structured-JSON cited answer (1 request)
+pnpm smoke:llm -- --dry-run        # print the request plan and token estimate; send nothing
+pnpm smoke:llm -- --provider=both  # also OpenAI (explicit opt-in; needs OPENAI_API_KEY)
+pnpm smoke:voyage                  # Voyage embeddings and a real ingest of a small fixture PDF
 ```
 
-`smoke:llm` calls each configured provider directly (so the fallback model is checked too) and
-verifies that its replies satisfy the shared contract. It prints pass/fail, models and stop
-reasons only, and exits with 2 without sending anything when `GEMINI_API_KEY` is not set.
+`smoke:llm` calls the selected provider directly (not through the fallback policy) and verifies
+that its replies satisfy the shared contract. **OpenAI is never called unless selected with
+`--provider=openai` or `--provider=both`**, even when `OPENAI_API_KEY` is set. SDK retries are
+disabled, so each operation is exactly one request; the default run is about 1,550 input and
+200 visible output tokens (plus any model thinking tokens). It prints pass/fail, models and stop
+reasons only, and exits with 2 without sending anything when a selected provider has no key.
