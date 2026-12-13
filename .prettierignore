@@ -7,3 +7,4 @@ coverage
 *.html
 PLAN.md
 next-env.d.ts
+apps/api/eval/results

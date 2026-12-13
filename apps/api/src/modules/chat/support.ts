@@ -218,12 +218,23 @@ const NUMBER_WORDS: Record<string, number> = {
  * EVIDENCE every number word counts, so "one day" in a passage supports "1 day" in an answer.
  */
 function numberWordsToDigits(text: string, includeOne: boolean): string {
-  return text.replace(/\b[a-z]+\b/gi, (w) => {
+  return text.replace(/\b[a-z]+\b/gi, (w, offset: number) => {
     const lower = w.toLowerCase();
     if (lower === 'one' && !includeOne) return w;
+    // "2,602 thousand": a scale word after a figure is that figure's unit, not the number 1000.
+    // It is checked as a word instead (see `scaledFigures`).
+    if (SCALE_WORDS.has(lower) && /\d\s*$/.test(text.slice(0, offset))) return w;
     const n = NUMBER_WORDS[lower];
     return n === undefined ? w : String(n);
   });
+}
+
+const SCALE_WORDS = new Set(['hundred', 'thousand', 'million', 'billion']);
+const SCALED_FIGURE = /\d\s*(hundred|thousand|million|billion)\b/gi;
+
+/** Scale words used as a figure's unit ("2,602 thousand" → "thousand"), lower-cased. */
+function scaledFigures(text: string): string[] {
+  return [...text.matchAll(SCALED_FIGURE)].map((m) => (m[1] ?? '').toLowerCase());
 }
 
 function canonicalNumber(token: string): string {
@@ -324,7 +335,9 @@ export function lexicalCheck(
   const source = numberWordsToDigits(evidence, true);
   const missing: LexicalResult['missing'] = [];
 
-  const sourceNumbers = numbers(source);
+  // A number in a cited document's title identifies that document ("Customer File 2291"), so a
+  // sentence naming it is not unsupported for that reason alone (names are treated the same way).
+  const sourceNumbers = numbers(`${source}\n${numberWordsToDigits(titles.join('\n'), true)}`);
   for (const n of numbers(claim)) {
     if (!sourceNumbers.has(n)) missing.push({ kind: 'number', value: n });
   }
@@ -339,6 +352,12 @@ export function lexicalCheck(
   const words = wordSet(`${evidence}\n${titles.join('\n')}`);
   for (const name of nameCandidates(sentence)) {
     if (!nameFound(name, words)) missing.push({ kind: 'name', value: name });
+  }
+  // The unit of a scaled figure must be stated too ("thousand" or "thousands", any case), so
+  // "2,602 million" is not supported by an excerpt that says thousands.
+  const evidenceWords = wordSet(evidence);
+  for (const scale of new Set(scaledFigures(sentence))) {
+    if (!nameFound(scale, evidenceWords)) missing.push({ kind: 'number', value: scale });
   }
   return { ok: missing.length === 0, missing };
 }

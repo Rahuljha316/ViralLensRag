@@ -15,7 +15,9 @@
     "start:worker": "tsx src/worker.ts",
     "fixtures:pdf": "tsx scripts/build-pdf-fixtures.ts",
     "smoke:voyage": "tsx scripts/voyage-smoke.ts",
-    "smoke:llm": "tsx scripts/llm-smoke.ts"
+    "smoke:llm": "tsx scripts/llm-smoke.ts",
+    "eval": "tsx scripts/eval.ts",
+    "eval:live": "tsx scripts/eval.ts --live"
   },
   "dependencies": {
     "@app/shared": "workspace:*",

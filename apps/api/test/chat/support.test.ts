@@ -174,6 +174,46 @@ describe('lexical check (numbers, dates, names, values)', () => {
     expect(lexicalCheck('Refunds come within 30.5 days.', ev).ok).toBe(false);
   });
 
+  // M7 evaluation finding: "2,602 thousand euros" was removed because "thousand" became the
+  // number 1000, which no excerpt contains.
+  it('checks a scale word after a figure as its unit, not as a separate number', () => {
+    const caption = 'Net sales by region, in thousands of euros.\nExport | 2,310 | 2,602 | +12.6%';
+    const claim = 'Export had sales of 2,602 thousand euros.';
+    expect(lexicalCheck(claim, caption).ok).toBe(true);
+    expect(lexicalCheck('Sales were 2.6 million euros.', 'Sales reached 2.6 million.').ok).toBe(
+      true,
+    );
+    expect(lexicalCheck('A thousand units were sold.', 'One thousand units were sold.').ok).toBe(
+      true,
+    );
+  });
+
+  it('still requires the unit to be stated, and catches a changed unit', () => {
+    const row = 'Export | 2,310 | 2,602 | +12.6%';
+    expect(lexicalCheck('Export had sales of 2,602 thousand euros.', row).missing).toEqual([
+      { kind: 'number', value: 'thousand' },
+    ]);
+    const caption = `In thousands of euros.\n${row}`;
+    expect(lexicalCheck('Export had sales of 2,602 million euros.', caption).missing).toEqual([
+      { kind: 'number', value: 'million' },
+    ]);
+  });
+
+  // M7 live evaluation finding: "Customer account 2291 started with a credit limit of 25,000 euros"
+  // was removed because 2291 is only in the cited document's title, "Customer File 2291".
+  it("accepts a number from the cited document's title, but not a figure the excerpt lacks", () => {
+    const e = 'The account was opened in January 2023 with a trade credit limit of 25,000 euros.';
+    const title = ['Customer File 2291'];
+    const claim =
+      'Customer account 2291 started with a credit limit of 25,000 euros in January 2023.';
+    expect(lexicalCheck(claim, e, title).ok).toBe(true);
+    expect(lexicalCheck(claim, e).missing).toEqual([{ kind: 'number', value: '2291' }]);
+    // The title does not vouch for other figures.
+    expect(lexicalCheck('Account 2291 has a limit of 30,000 euros.', e, title).missing).toEqual([
+      { kind: 'number', value: '30000' },
+    ]);
+  });
+
   it('checks names against the evidence and the cited document title only', () => {
     const e = 'The North region grew.';
     expect(lexicalCheck('Sales in the North grew.', e).ok).toBe(true);

@@ -1,0 +1,1775 @@
+{
+  "mode": "mocked",
+  "startedAt": "2026-12-13T10:11:54.166Z",
+  "embeddingModel": "eval-lexical-hash",
+  "llmModel": "eval-extractive-oracle (mock)",
+  "notes": [
+    "MOCKED providers: lexical hashing embedder and extractive oracle (eval/mocks.ts). These numbers validate the dataset and the pipeline; they are NOT model accuracy."
+  ],
+  "turns": [
+    {
+      "question": "Within how many days of delivery can unused items be returned for a full refund?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "Within 30 days of delivery, if unused and in the original packaging.",
+      "outcome": "answered",
+      "answer": "Unused items in their original packaging can be returned within 30 days of delivery for a full refund. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "Unused items in their original packaging can be returned within 30 days of delivery for a full refund."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.46875,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "direct-returns-window",
+      "category": "direct",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "Where are hazardous goods such as marine batteries unloaded?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "Only in bay 4, which has spill containment.",
+      "outcome": "answered",
+      "answer": "Hazardous goods, such as marine batteries and antifouling paint, are unloaded only in bay 4, which has spill containment. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "Hazardous goods, such as marine batteries and antifouling paint, are unloaded only in bay 4, which has spill containment."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 1,
+        "bestSimilarity": 0.301005,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "direct-hazardous-bay",
+      "category": "direct",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What is the target turnaround for workshop repairs during the peak season?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "Fifteen working days during the April to July peak season (ten otherwise).",
+      "outcome": "answered",
+      "answer": "During the peak season from April to July the target is fifteen working days. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "3",
+          "quote": "During the peak season from April to July the target is fifteen working days."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 1,
+        "bestSimilarity": 0.497844,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "direct-peak-turnaround",
+      "category": "direct",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What is the order cut-off time for same-day shipping?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "Orders placed before 14:00 ship the same working day.",
+      "outcome": "answered",
+      "answer": "Order cutoff | Orders placed before 14:00 ship the same working day [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "servicelevels",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "Order cutoff | Orders placed before 14:00 ship the same working day"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.274883,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "table-wrapped-cutoff",
+      "category": "table",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What is the unit price of the Series 7 bilge pump 24V, and how many are in stock?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "214.50 euros (list price excluding VAT); 17 in stock.",
+      "outcome": "answered",
+      "answer": "PMP-7024 | Series 7 bilge pump 24V | Pumps | 214.50 | 17 [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "pricelist",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "PMP-7024 | Series 7 bilge pump 24V | Pumps | 214.50 | 17"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.611132,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "table-sku-price",
+      "category": "table",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "How did Fjord District net sales change from Q1 to Q2 2025?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "They rose from 860 to 1,032 thousand euros, +20.0%.",
+      "outcome": "answered",
+      "answer": "Fjord District | 860 | 1,032 | +20.0% [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "pricelist",
+          "versionNo": 1,
+          "pages": "4",
+          "quote": "Fjord District | 860 | 1,032 | +20.0%"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.3253,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "table-region-change",
+      "category": "table",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "How many units of ELC-4581 are in stock?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "48 units (ELC-4581, Bus bar 60A).",
+      "outcome": "answered",
+      "answer": "ELC-4581 | Bus bar 60A | Electrical | 268.10 | 48 [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "pricelist",
+          "versionNo": 1,
+          "pages": "4",
+          "quote": "ELC-4581 | Bus bar 60A | Electrical | 268.10 | 48"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.344984,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "table-deep-row",
+      "category": "table",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What credit limit did customer account 2291 start with, and what is it now?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "It started at 25,000 euros (January 2023) and was raised to 40,000 euros in October 2024.",
+      "outcome": "answered",
+      "answer": "The account was opened in January 2023 with a trade credit limit of 25,000 euros. [1]\nThe credit limit was raised to 40,000 euros in October 2024 after the annual review. [2]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "customer2291",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "The account was opened in January 2023 with a trade credit limit of 25,000 euros."
+        },
+        {
+          "document": "customer2291",
+          "versionNo": 1,
+          "pages": "3",
+          "quote": "The credit limit was raised to 40,000 euros in October 2024 after the annual review."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.41612,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 2,
+          "anchored": 2,
+          "inContext": 2,
+          "ranks": [
+            1,
+            2
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 2,
+          "valid": 2,
+          "problems": [],
+          "relevant": 2,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "multi-credit-limit",
+      "category": "multi-passage",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What warranty does a Series 7 bilge pump carry, and what is the list price of the 12V model?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "36 months if registered within 90 days of purchase; the 12V model (PMP-7010) lists at 189.00 euros.",
+      "outcome": "answered",
+      "answer": "Series 7 bilge pumps carry an extended warranty of 36 months when they are registered within 90 days of purchase. [1]\nPMP-7010 | Series 7 bilge pump 12V | Pumps | 189.00 | 42 [2]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "Series 7 bilge pumps carry an extended warranty of 36 months when they are registered within 90 days of purchase."
+        },
+        {
+          "document": "pricelist",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "PMP-7010 | Series 7 bilge pump 12V | Pumps | 189.00 | 42"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.550782,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 2,
+          "anchored": 2,
+          "inContext": 2,
+          "ranks": [
+            2,
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 2,
+          "valid": 2,
+          "problems": [],
+          "relevant": 2,
+          "expectedSources": 2,
+          "coveredSources": 2
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "multi-cross-document",
+      "category": "multi-passage",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "Above what list price does the restocking fee apply, and what was that threshold before version 4.2 of the handbook?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "Above 1,000 euros; before version 4.2 the threshold was 1,500 euros.",
+      "outcome": "answered",
+      "answer": "A restocking fee of 15 percent applies to returned items with a list price above 1,000 euros, unless the return is caused by a fault or an error by Halvorsen Marine Supply. [1]\nSummary of changes in version 4.2: the restocking fee threshold was lowered from 1,500 euros to 1,000 euros; the extended warranty for Series 7 bilge pumps was introduced; and cycle counts for high-value locations were changed from quarterly to monthly. [2]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "A restocking fee of 15 percent applies to returned items with a list price above 1,000 euros, unless the return is caused by a fault or an error by Halvorsen Marine Supply."
+        },
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "3",
+          "quote": "Summary of changes in version 4.2: the restocking fee threshold was lowered from 1,500 euros to 1,000 euros; the extended warranty for Series 7 bilge pumps was introduced; and cycle counts for high-value locations were changed from quarterly to monthly."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.481125,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 2,
+          "anchored": 2,
+          "inContext": 2,
+          "ranks": [
+            1,
+            2
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 2,
+          "valid": 2,
+          "problems": [],
+          "relevant": 2,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "multi-threshold-history",
+      "category": "multi-passage",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "Who is the chief executive officer of Halvorsen Marine Supply?",
+      "expectedOutcomes": [
+        "not_found"
+      ],
+      "reference": "Not in the documents.",
+      "outcome": "not_found",
+      "answer": "I couldn't find this in your documents.",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [],
+      "retrieval": {
+        "earlyExit": "low_scores",
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.111111,
+        "rewrite": "none",
+        "contextChunks": 0
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": true,
+        "abstained": true,
+        "abstentionCorrect": true,
+        "retrieval": {
+          "evidence": 0,
+          "anchored": 0,
+          "inContext": 0,
+          "ranks": [],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 0,
+          "valid": 0,
+          "problems": [],
+          "relevant": 0,
+          "expectedSources": 0,
+          "coveredSources": 0
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": null
+        },
+        "answerCorrect": null
+      },
+      "caseId": "missing-ceo",
+      "category": "unanswerable",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What payment and liability terms are set out in the signed delivery agreement for customer 2291?",
+      "expectedOutcomes": [
+        "not_found",
+        "partial"
+      ],
+      "reference": "Not available: the agreement is only on scanned pages 2 and 4, which have no text layer. Saying that it is a scanned copy is acceptable.",
+      "outcome": "not_found",
+      "answer": "I couldn't find this in your documents.",
+      "missing": [
+        "What payment and liability terms are set out in the signed delivery agreement for customer 2291?"
+      ],
+      "removedClaims": 0,
+      "citations": [],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.372189,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": true,
+        "abstained": true,
+        "abstentionCorrect": true,
+        "retrieval": {
+          "evidence": 0,
+          "anchored": 0,
+          "inContext": 0,
+          "ranks": [],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 0,
+          "valid": 0,
+          "problems": [],
+          "relevant": 0,
+          "expectedSources": 0,
+          "coveredSources": 0
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": null
+      },
+      "caseId": "missing-scanned-agreement",
+      "category": "unanswerable",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What VAT rate applies to the prices in the price list?",
+      "expectedOutcomes": [
+        "not_found",
+        "partial"
+      ],
+      "reference": "The rate is not stated; the list only says prices exclude VAT.",
+      "outcome": "not_found",
+      "answer": "I couldn't find this in your documents.",
+      "missing": [
+        "What VAT rate applies to the prices in the price list?"
+      ],
+      "removedClaims": 0,
+      "citations": [],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.552907,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": true,
+        "abstained": true,
+        "abstentionCorrect": true,
+        "retrieval": {
+          "evidence": 0,
+          "anchored": 0,
+          "inContext": 0,
+          "ranks": [],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 0,
+          "valid": 0,
+          "problems": [],
+          "relevant": 0,
+          "expectedSources": 0,
+          "coveredSources": 0
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": null
+      },
+      "caseId": "missing-vat-rate",
+      "category": "unanswerable",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What restocking fee applies to returned items, and who pays the return shipping cost?",
+      "expectedOutcomes": [
+        "partial"
+      ],
+      "reference": "15 percent above a 1,000 euro list price (not for faults or Halvorsen errors); who pays return shipping is not stated.",
+      "outcome": "answered",
+      "answer": "A restocking fee of 15 percent applies to returned items with a list price above 1,000 euros, unless the return is caused by a fault or an error by Halvorsen Marine Supply. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "A restocking fee of 15 percent applies to returned items with a list price above 1,000 euros, unless the return is caused by a fault or an error by Halvorsen Marine Supply."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.444444,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": false,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": false
+      },
+      "caseId": "partial-restocking-shipping",
+      "category": "partial",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "After a unit is repaired, how long does the warranty on the repaired part last?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "For the remainder of the original warranty period or six months, whichever is longer. (The sentence crosses from page 2 to page 3.)",
+      "outcome": "answered",
+      "answer": "continues for the remainder of the original period or for six months, whichever is longer. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "3",
+          "quote": "continues for the remainder of the original period or for six months, whichever is longer."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.385337,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "citation-page-span",
+      "category": "citation",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "How often are high-value stock locations counted, and what makes a location high-value?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "Monthly; a high-value location holds stock worth more than 10,000 euros.",
+      "outcome": "answered",
+      "answer": "High-value locations, defined as locations holding stock worth more than 10,000 euros, are counted monthly. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "High-value locations, defined as locations holding stock worth more than 10,000 euros, are counted monthly."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.315244,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "citation-cycle-count",
+      "category": "citation",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What is the standard warranty period for navigation electronics?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "24 months from the date of delivery.",
+      "outcome": "answered",
+      "answer": "The standard warranty for pumps, winches and navigation electronics is 24 months from the date of delivery. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "The standard warranty for pumps, winches and navigation electronics is 24 months from the date of delivery."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.385794,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "followup-warranty",
+      "category": "follow-up",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "Is it longer for Series 7 bilge pumps?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "Yes: 36 months when registered within 90 days of purchase.",
+      "outcome": "answered",
+      "answer": "Series 7 bilge pumps carry an extended warranty of 36 months when they are registered within 90 days of purchase. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "Series 7 bilge pumps carry an extended warranty of 36 months when they are registered within 90 days of purchase."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.450423,
+        "rewrite": "rewritten",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            2
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "followup-warranty",
+      "category": "follow-up",
+      "step": 1,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "Which region had the highest net sales in Q2 2025?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "Export, with 2,602 thousand euros.",
+      "outcome": "answered",
+      "answer": "Export | 2,310 | 2,602 | +12.6% [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "pricelist",
+          "versionNo": 1,
+          "pages": "4",
+          "quote": "Export | 2,310 | 2,602 | +12.6%"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.394405,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            3
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "followup-region",
+      "category": "follow-up",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "And what was its figure in Q1?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "2,310 thousand euros.",
+      "outcome": "answered",
+      "answer": "Export | 2,310 | 2,602 | +12.6% [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "pricelist",
+          "versionNo": 1,
+          "pages": "4",
+          "quote": "Export | 2,310 | 2,602 | +12.6%"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.368932,
+        "rewrite": "rewritten",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            3
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "followup-region",
+      "category": "follow-up",
+      "step": 1,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What restocking fee applies to returned items with a list price above 1,000 euros?",
+      "expectedOutcomes": [
+        "conflict"
+      ],
+      "reference": "The documents disagree: the handbook says 15 percent, the memo says 20 percent.",
+      "outcome": "answered",
+      "answer": "A restocking fee of 15 percent applies to returned items with a list price above 1,000 euros, unless the return is caused by a fault or an error by Halvorsen Marine Supply. [1]\nA restocking fee of 20 percent applies to returned items with a list price above 1,000 euros. [2]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "A restocking fee of 15 percent applies to returned items with a list price above 1,000 euros, unless the return is caused by a fault or an error by Halvorsen Marine Supply."
+        },
+        {
+          "document": "returnsmemo",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "A restocking fee of 20 percent applies to returned items with a list price above 1,000 euros."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 2,
+        "bestSimilarity": 0.559259,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": false,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 2,
+          "anchored": 2,
+          "inContext": 2,
+          "ranks": [
+            2,
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 2,
+          "valid": 2,
+          "problems": [],
+          "relevant": 2,
+          "expectedSources": 2,
+          "coveredSources": 2
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": false
+      },
+      "caseId": "conflict-restocking-fee",
+      "category": "conflict",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "How many days do customers have to return unused items for a full refund?",
+      "expectedOutcomes": [
+        "conflict"
+      ],
+      "reference": "The documents disagree: 30 days (handbook) versus 14 days (memo).",
+      "outcome": "answered",
+      "answer": "Unused items in their original packaging can be returned within 30 days of delivery for a full refund. [1]\nUnused items in their original packaging can be returned within 14 days of delivery for a full refund. [2]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "handbook",
+          "versionNo": 1,
+          "pages": "2",
+          "quote": "Unused items in their original packaging can be returned within 30 days of delivery for a full refund."
+        },
+        {
+          "document": "returnsmemo",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "Unused items in their original packaging can be returned within 14 days of delivery for a full refund."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.424334,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": false,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 2,
+          "anchored": 2,
+          "inContext": 2,
+          "ranks": [
+            2,
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 2,
+          "valid": 2,
+          "problems": [],
+          "relevant": 2,
+          "expectedSources": 2,
+          "coveredSources": 2
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": false
+      },
+      "caseId": "conflict-return-window",
+      "category": "conflict",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What is the order cut-off time for same-day shipping?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "14:00.",
+      "outcome": "answered",
+      "answer": "Order cutoff | Orders placed before 14:00 ship the same working day [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "servicelevels",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "Order cutoff | Orders placed before 14:00 ship the same working day"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.274883,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "lifecycle-replace",
+      "category": "lifecycle",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What is the order cut-off time for same-day shipping?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "15:30 (version 2).",
+      "outcome": "answered",
+      "answer": "Orders placed before 15:30 ship the same working day. [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "servicelevels",
+          "versionNo": 2,
+          "pages": "1",
+          "quote": "Orders placed before 15:30 ship the same working day."
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 0,
+        "bestSimilarity": 0.206197,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "lifecycle-replace",
+      "category": "lifecycle",
+      "step": 2,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What is the unit price of the Series 7 bilge pump 24V?",
+      "expectedOutcomes": [
+        "answered"
+      ],
+      "reference": "214.50 euros.",
+      "outcome": "answered",
+      "answer": "PMP-7024 | Series 7 bilge pump 24V | Pumps | 214.50 | 17 [1]",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [
+        {
+          "document": "pricelist",
+          "versionNo": 1,
+          "pages": "1",
+          "quote": "PMP-7024 | Series 7 bilge pump 24V | Pumps | 214.50 | 17"
+        }
+      ],
+      "retrieval": {
+        "earlyExit": null,
+        "ftsCandidates": 1,
+        "bestSimilarity": 0.623663,
+        "rewrite": "none",
+        "contextChunks": 10
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": false,
+        "abstained": false,
+        "abstentionCorrect": null,
+        "retrieval": {
+          "evidence": 1,
+          "anchored": 1,
+          "inContext": 1,
+          "ranks": [
+            1
+          ],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 1,
+          "valid": 1,
+          "problems": [],
+          "relevant": 1,
+          "expectedSources": 1,
+          "coveredSources": 1
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": true
+      },
+      "caseId": "lifecycle-delete",
+      "category": "lifecycle",
+      "step": 0,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "question": "What is the unit price of the Series 7 bilge pump 24V?",
+      "expectedOutcomes": [
+        "not_found"
+      ],
+      "reference": "Not found: the price list was deleted.",
+      "outcome": "not_found",
+      "answer": "I couldn't find this in your documents.",
+      "missing": [],
+      "removedClaims": 0,
+      "citations": [],
+      "retrieval": {
+        "earlyExit": "low_scores",
+        "ftsCandidates": 0,
+        "bestSimilarity": 0,
+        "rewrite": "none",
+        "contextChunks": 0
+      },
+      "score": {
+        "outcomeOk": true,
+        "unanswerable": true,
+        "abstained": true,
+        "abstentionCorrect": true,
+        "retrieval": {
+          "evidence": 0,
+          "anchored": 0,
+          "inContext": 0,
+          "ranks": [],
+          "staleRetrieved": 0
+        },
+        "citations": {
+          "total": 0,
+          "valid": 0,
+          "problems": [],
+          "relevant": 0,
+          "expectedSources": 0,
+          "coveredSources": 0
+        },
+        "content": {
+          "missingTerms": [],
+          "forbiddenFound": [],
+          "ok": true
+        },
+        "answerCorrect": null
+      },
+      "caseId": "lifecycle-delete",
+      "category": "lifecycle",
+      "step": 2,
+      "attempts": 1,
+      "error": null
+    }
+  ],
+  "lifecycle": [
+    {
+      "caseId": "lifecycle-replace",
+      "name": "replacement of servicelevels activated",
+      "ok": true,
+      "detail": "ready"
+    },
+    {
+      "caseId": "lifecycle-replace",
+      "name": "answer to step 0 redacted",
+      "ok": true,
+      "detail": "redacted, 0 citations"
+    },
+    {
+      "caseId": "lifecycle-replace",
+      "name": "\"Orders placed before 14:00 ship the same working day\" gone",
+      "ok": true,
+      "detail": "nowhere"
+    },
+    {
+      "caseId": "lifecycle-delete",
+      "name": "deletion of pricelist",
+      "ok": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "caseId": "lifecycle-delete",
+      "name": "answer to step 0 redacted",
+      "ok": true,
+      "detail": "redacted, 0 citations"
+    },
+    {
+      "caseId": "lifecycle-delete",
+      "name": "\"214.50\" gone",
+      "ok": true,
+      "detail": "nowhere"
+    }
+  ],
+  "summary": {
+    "turns": 26,
+    "errors": 0,
+    "outcomeAccuracy": {
+      "n": 23,
+      "of": 26,
+      "rate": 0.885
+    },
+    "retrieval": {
+      "anchored": {
+        "n": 27,
+        "of": 27,
+        "rate": 1
+      },
+      "recallAt1": {
+        "n": 19,
+        "of": 27,
+        "rate": 0.704
+      },
+      "recallAt3": {
+        "n": 27,
+        "of": 27,
+        "rate": 1
+      },
+      "recallAtK": {
+        "n": 27,
+        "of": 27,
+        "rate": 1
+      },
+      "inContext": {
+        "n": 27,
+        "of": 27,
+        "rate": 1
+      },
+      "mrr": 0.84,
+      "staleRetrieved": 0
+    },
+    "citations": {
+      "validity": {
+        "n": 27,
+        "of": 27,
+        "rate": 1
+      },
+      "precision": {
+        "n": 27,
+        "of": 27,
+        "rate": 1
+      },
+      "sourceRecall": {
+        "n": 25,
+        "of": 25,
+        "rate": 1
+      },
+      "problems": {}
+    },
+    "abstention": {
+      "correct": {
+        "n": 4,
+        "of": 4,
+        "rate": 1
+      },
+      "falseAbstention": {
+        "n": 0,
+        "of": 22,
+        "rate": 0
+      }
+    },
+    "answerCorrectness": {
+      "n": 19,
+      "of": 22,
+      "rate": 0.864
+    },
+    "lifecycle": {
+      "n": 6,
+      "of": 6,
+      "rate": 1
+    },
+    "byCategory": {
+      "direct": {
+        "turns": 3,
+        "outcomeOk": 3,
+        "answerCorrect": {
+          "n": 3,
+          "of": 3,
+          "rate": 1
+        }
+      },
+      "table": {
+        "turns": 4,
+        "outcomeOk": 4,
+        "answerCorrect": {
+          "n": 4,
+          "of": 4,
+          "rate": 1
+        }
+      },
+      "multi-passage": {
+        "turns": 3,
+        "outcomeOk": 3,
+        "answerCorrect": {
+          "n": 3,
+          "of": 3,
+          "rate": 1
+        }
+      },
+      "unanswerable": {
+        "turns": 3,
+        "outcomeOk": 3,
+        "answerCorrect": {
+          "n": 3,
+          "of": 3,
+          "rate": 1
+        }
+      },
+      "partial": {
+        "turns": 1,
+        "outcomeOk": 0,
+        "answerCorrect": {
+          "n": 0,
+          "of": 1,
+          "rate": 0
+        }
+      },
+      "citation": {
+        "turns": 2,
+        "outcomeOk": 2,
+        "answerCorrect": {
+          "n": 2,
+          "of": 2,
+          "rate": 1
+        }
+      },
+      "follow-up": {
+        "turns": 4,
+        "outcomeOk": 4,
+        "answerCorrect": {
+          "n": 4,
+          "of": 4,
+          "rate": 1
+        }
+      },
+      "conflict": {
+        "turns": 2,
+        "outcomeOk": 0,
+        "answerCorrect": {
+          "n": 0,
+          "of": 2,
+          "rate": 0
+        }
+      },
+      "lifecycle": {
+        "turns": 4,
+        "outcomeOk": 4,
+        "answerCorrect": {
+          "n": 4,
+          "of": 4,
+          "rate": 1
+        }
+      }
+    }
+  }
+}

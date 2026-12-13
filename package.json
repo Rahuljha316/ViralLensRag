@@ -22,6 +22,8 @@
     "dev:worker": "pnpm --filter @app/api dev:worker",
     "smoke:voyage": "pnpm --filter @app/api smoke:voyage",
     "smoke:llm": "pnpm --filter @app/api smoke:llm",
+    "eval": "pnpm --filter @app/api eval",
+    "eval:live": "pnpm --filter @app/api eval:live",
     "dev:web": "pnpm --filter @app/web dev"
   },
   "devDependencies": {
