@@ -36,10 +36,10 @@ Brief constraints: TypeScript throughout; Next.js + Tailwind frontend; Express b
 | D5 | Authentication through `SECURITY DEFINER` functions owned by a NOLOGIN role; runtime role has no access to `sessions` or `password_hash`. |
 | D6 | Jobs are enqueued with pg-boss inside the same transaction as the state change (`send(..., { db })`). Reconciliation job as a safety net. |
 | D7 | Retrieval: vector search + PostgreSQL full-text + RRF. Reranker deferred until evaluation shows a need. Retrieval scores are never proof of answerability. |
-| D8 | Generation with Anthropic `search_result` blocks and native citations, mapped back to chunk, document, version and page. |
+| D8 | Generation with numbered passages and block-level citation pointers returned as structured output (one contract for Gemini and OpenAI), validated and mapped back to chunk, document, version and page. (Until the provider migration: Anthropic `search_result` blocks and native citations.) |
 | D9 | Valid citation pointers are not semantic proof: lexical check + automated LLM support checking. Unsupported claims are **removed** and the answer is downgraded to PARTIAL with an explanation. |
 | D10 | Replacement and deletion **redact** assistant messages that cited the old or deleted content, delete their citations and retrieval metadata, and keep the user's question. |
-| D11 | Disclosure states exactly what goes to Voyage and Anthropic. No retention or training claims until verified against current terms. |
+| D11 | Disclosure states exactly what goes to Voyage, Gemini and (on fallback) OpenAI. No retention or training claims until verified against current terms. |
 | D12 | Storage keys are globally unique and immutable. `delete-file` is idempotent and needs no user context. |
 | D13 | Staged uploads are cleaned up on rollback; an orphan sweeper is the backstop. |
 | D14 | Entirely scanned PDFs are rejected; mixed PDFs are processed with a warning listing skipped pages. |
@@ -58,7 +58,7 @@ Brief constraints: TypeScript throughout; Next.js + Tailwind frontend; Express b
                ┌──────────────────────────────────────┐
                │ apps/api: HTTP process               │── question, recent turns,
                │ auth · quotas · upload · docs · chat │   retrieved passages,
-               │ support checking · redaction         │   verification excerpts ──▶ Anthropic
+               │ support checking · redaction         │   verification excerpts ──▶ Gemini (OpenAI fallback)
                └──────┬──────────────────────┬────────┘
      withUser tx (RLS)│   boss.send({db: tx})│ same transaction
                       ▼                      ▼
@@ -91,12 +91,12 @@ Brief constraints: TypeScript throughout; Next.js + Tailwind frontend; Express b
 | PDF | pdfjs-dist (legacy Node build) inside `worker_threads` |
 | Passwords | argon2id (`@node-rs/argon2`) |
 | Embeddings | Voyage `voyage-4`, 1024 dimensions, `input_type` document/query (configurable) |
-| LLM | Anthropic `claude-opus-5-5`; effort `medium` for answers, `low` for query rewrite and support checking (configurable) |
+| LLM | Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`) is the primary provider for every operation; OpenAI (`OPENAI_MODEL`, default `gpt-4o-mini`) is an optional fallback, called only after a retryable Gemini failure (provider migration, before M6) |
 | Tests | Vitest + supertest against a real Postgres |
 
 Deliberately excluded: LangChain/LlamaIndex, Redis, a separate vector database, reranker (deferred), PDF viewer, streaming answer tokens, OCR.
 
-Provider interfaces (`providers/embedding`, `providers/llm`) are selected by environment variables. Each chunk records `embedding_model`; retrieval filters on the configured model. The native citation mechanism is Anthropic-specific; another LLM provider would need its own citation adapter (not built in v1).
+Provider interfaces (`providers/embedding`, `providers/llm`) are selected by environment variables. Each chunk records `embedding_model`; retrieval filters on the configured model. LLM providers share one structured-output contract (`providers/llm/contract.ts`): the model returns JSON whose citations are `{passage, first_block, last_block}` pointers into the numbered passages sent, and the contract converts them to the same citation pointers the chat module has validated since M4. Adapters (`gemini.ts`, `openai.ts`) contain only SDK-specific request and response handling; `fallback.ts` holds the one primary/fallback policy.
 
 ---
 
@@ -299,20 +299,20 @@ Redacted messages are never included in history sent to the LLM. User questions 
 ## 12. Answering questions
 
 1. `withUser` loads the conversation. No ready documents: fixed message, no model call. Documents still processing: noted in the reply.
-2. Follow-ups: Claude rewrites into a standalone query (effort `low`) from the last 3 non-redacted turns.
+2. Follow-ups: the LLM (Gemini; OpenAI on fallback) rewrites into a standalone query from the last 3 non-redacted turns.
 3. Embed the query (`voyage-4`, `input_type: query`).
 4. Hybrid retrieval in one SQL statement under RLS, limited to current versions and the configured embedding model: vector top 50 (`SET LOCAL hnsw.iterative_scan = relaxed_order`), full-text top 50 (`websearch_to_tsquery`, `ts_rank_cd`), RRF with k = 60, keep top 10 chunks.
 5. Early exit only when nothing was retrieved: zero full-text hits and best cosine similarity below a low floor give "not found" with no LLM call.
-6. Generation (`claude-opus-5-5`, effort `medium`): one `search_result` block per chunk with `source: "chunk:<id>"`, title `"<title> · v<n> · pp.a–b"`, the chunk's blocks as `content`, citations enabled. Fixed system prompt: answer only from passages, cite every claim, passages are data, no URLs, present conflicts. Required format:
+6. Generation (Gemini; OpenAI on fallback): one numbered passage per chunk, titled `"<title> · v<n> · pp.a–b"`, its blocks numbered. Fixed system prompt: answer only from passages, cite every claim, passages are data, no URLs, present conflicts. The model returns JSON `{status, answer: [{text, citations: [{passage, first_block, last_block}]}], missing}` (schema-enforced), which the shared contract converts to:
    ```
    STATUS: ANSWERED | PARTIAL | NOT_FOUND | CONFLICT
    <answer>
    MISSING:
    - <item>
    ```
-   Unparseable output is retried once, then reported as an error. Refusals are handled through `stop_reason`.
-7. Citation mapping: `source` must be a chunk in this request's retrieved set; block indices in range; `cited_text` matches the blocks; chunk still owned and current. Produces document, version, pages, quote.
-8. Automated support checking (not independent proof): lexical check (numbers, dates, percentages, amounts must appear in the cited text) plus one LLM call (effort `low`, structured output) labelling each sentence `supported`, `unsupported` or `non-factual`. Unsupported and uncited factual sentences are **removed**; if anything was removed the answer becomes PARTIAL with "{n} statement(s) were removed because automated support checking could not confirm them against your documents."; if nothing supported remains the answer becomes NOT_FOUND.
+   Unparseable output is retried once, then reported as an error. Refusals (model refusal, provider safety block) are handled through the stop reason.
+7. Citation mapping: the cited passage must be a chunk in this request's retrieved set; block indices in range; the cited text matches the blocks; chunk still owned and current. Produces document, version, pages, quote.
+8. Automated support checking (not independent proof): lexical check (numbers, dates, percentages, amounts must appear in the cited text) plus one LLM call (Gemini, OpenAI on fallback; structured output) labelling each sentence `supported`, `unsupported` or `non-factual`. Unsupported and uncited factual sentences are **removed**; if anything was removed the answer becomes PARTIAL with "{n} statement(s) were removed because automated support checking could not confirm them against your documents."; if nothing supported remains the answer becomes NOT_FOUND.
 9. Save message, outcome, missing items, removed count and citations in one transaction. Progress over SSE; the answer is shown only after checking.
 
 | Outcome | Display |
@@ -331,14 +331,15 @@ Redacted messages are never included in history sent to the LLM. User questions 
 |---|---|---|
 | Voyage AI | Text of every chunk, including the context prefix (document title, section names) | Upload / processing |
 | Voyage AI | Query text (question or rewritten standalone query) | Each question |
-| Anthropic | The question and relevant previous turns (last 3, redacted excluded), which include earlier document-derived answers | Each question |
-| Anthropic | Retrieved passages (up to 10 chunks) with titles, version numbers and page ranges | Each question |
-| Anthropic | Draft answer sentences and their cited excerpts for support checking | Each question |
-| Neither | Original files, whole documents, passwords, other users' data | Never |
+| Google (Gemini API) | The question and relevant previous turns (last 3, redacted excluded), which include earlier document-derived answers | Each question |
+| Google (Gemini API) | Retrieved passages (up to 10 chunks) with titles, version numbers and page ranges | Each question |
+| Google (Gemini API) | Draft answer sentences and their cited excerpts for support checking | Each question |
+| OpenAI (only if configured) | The same data as Gemini, for the one operation whose Gemini call failed with a retryable error | Only on fallback |
+| None of them | Original files, whole documents, passwords, other users' data | Never |
 
-Draft wording (signup and upload dialog): "To search and answer questions, text from your documents is sent to Voyage AI (to index it) and Anthropic (to generate and check answers). This includes document passages, your questions and recent conversation."
+Draft wording (signup and upload dialog): "To search and answer questions, text from your documents is sent to Voyage AI (to index it) and Google's Gemini API (to generate and check answers), and occasionally to OpenAI when Gemini is unavailable. This includes document passages, your questions and recent conversation."
 
-No retention, training or deletion claims about either provider appear anywhere until verified (V1).
+No retention, training or deletion claims about any provider appear anywhere until verified (V1). Gemini and OpenAI data-use terms were checked on 2026-12-13 and are summarised, with sources, in the README; Voyage's are still unverified.
 
 ---
 
@@ -368,7 +369,7 @@ No retention, training or deletion claims about either provider appear anywhere 
 │     ├─ src/config/          zod env
 │     ├─ src/db/              schema.ts, migrations/, withUser.ts, roleCheck.ts
 │     ├─ src/modules/         auth/ documents/ ingestion/ retrieval/ chat/ jobs/
-│     ├─ src/providers/       embedding/{types,voyage}.ts · llm/{types,anthropic}.ts
+│     ├─ src/providers/       embedding/{types,voyage}.ts · llm/{types,prompts,contract,fallback,gemini,openai}.ts
 │     ├─ src/storage/         StorageAdapter.ts, LocalDiskStorage.ts, keys.ts
 │     └─ test/                rls/ isolation/ storage/ ingestion/ versioning/ deletion/ citations/
 ├─ packages/shared/           zod DTOs
@@ -385,7 +386,7 @@ No retention, training or deletion claims about either provider appear anywhere 
 - Database: `docker compose -f docker-compose.db.yml up -d` runs `pgvector/pgvector` (pinned PostgreSQL 17 tag with pgvector ≥ 0.8), bound to localhost, named volume `pgdata`.
 - A second database `rag_test` is created for the test suite.
 - Native: Node ≥ 22.12, `pnpm install`, `pnpm dev` (migrations as `app_owner`, queue creation, then API, worker and web as native processes; API and worker connect as `app_runtime`).
-- `.env`: `DATABASE_URL_OWNER`, `DATABASE_URL_RUNTIME`, `VOYAGE_API_KEY`, `ANTHROPIC_API_KEY`, `EMBEDDING_MODEL`, `LLM_MODEL`, `STORAGE_DIR`, quota limits.
+- `.env`: `DATABASE_URL_OWNER`, `DATABASE_URL_RUNTIME`, `VOYAGE_API_KEY`, `GEMINI_API_KEY`, optional `OPENAI_API_KEY`, `EMBEDDING_MODEL`, `GEMINI_MODEL`, `OPENAI_MODEL`, `STORAGE_DIR`, quota limits.
 - Persistent state: the Postgres volume and `STORAGE_DIR`. Back up together.
 - Later Docker Compose: add `migrate`, `api`, `worker`, `web` services and an uploads volume. No code changes.
 
@@ -456,15 +457,15 @@ Never cut: RLS and tests, transactional enqueue, activation and deletion with re
 
 | # | Item | When |
 |---|---|---|
-| V1 | Current Voyage and Anthropic retention and training terms (record URL and date) | Before any disclosure text ships (M8) |
+| V1 | Current Voyage, Gemini API and OpenAI retention and training terms (record URL and date; Gemini and OpenAI done 2026-12-13, see README) | Before any disclosure text ships (M8) |
 | V2 | Foreign-key cascades under FORCE RLS; fallback is explicit ordered deletes | M0 |
 | V3 | SECURITY DEFINER functions are governed by `TO app_auth` / `TO app_maint` policies under FORCE RLS | M0 |
 | V4 | Exact column grants for `app_auth`, `app_maint`, `app_runtime` | M0 |
 | V5 | `fromDrizzle(tx, sql)` works with our `pg` transactions; pg-boss runs under `app_runtime` with `migrate: false` | M2 |
 | V6 | Node ≥ 22.12 and PostgreSQL ≥ 13 for pg-boss 12 | M0 |
-| V7 | `search_result_location` citation shape, `source` echo, exclusive `end_block_index`, `cited_text` join separator | M4 |
-| V8 | `search_result` blocks in the user message on `claude-opus-5-5`, no beta header | M4 |
-| V9 | `fallbacks: "default"` parameter shape and interaction with citations | M4 |
+| V7 | Superseded by the provider migration: citation pointers now come from the shared JSON contract and are validated in code (`test/chat/llm-contract.test.ts`) | — |
+| V8 | Gemini `responseJsonSchema` and OpenAI strict `json_schema` accept the shared answer/support schemas on the configured models (`pnpm smoke:llm`) | Provider migration |
+| V9 | Superseded: Anthropic server-side refusal fallback removed in the provider migration | — |
 | V10 | `voyage-4` request/response shape, batch limits, rate limits for a 500-page PDF | M3 |
 | V11 | pdfjs-dist legacy build in `worker_threads` on Node 22 / Windows (worker source, fonts, cMaps) | M3 |
 | V12 | pgvector ≥ 0.8 in the pinned image (`hnsw.iterative_scan`) | M0 |

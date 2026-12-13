@@ -3,8 +3,9 @@
 // raw error messages and causes) and asserts that the captured log output contains none of them,
 // while still carrying the metadata needed for debugging.
 import { Writable } from 'node:stream';
-import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenAI } from '@google/genai';
 import express from 'express';
+import OpenAI from 'openai';
 import type pg from 'pg';
 import { pino } from 'pino';
 import request from 'supertest';
@@ -14,7 +15,10 @@ import { errorHandler } from '../../src/http/errorHandler.js';
 import { createLogger } from '../../src/logger.js';
 import { safeError } from '../../src/logging/safeError.js';
 import { VoyageEmbeddingProvider } from '../../src/providers/embedding/voyage.js';
-import { AnthropicLlmProvider, toLlmError } from '../../src/providers/llm/anthropic.js';
+import { ContractLlmProvider } from '../../src/providers/llm/contract.js';
+import { FallbackLlmProvider } from '../../src/providers/llm/fallback.js';
+import { GeminiChatModel, toGeminiLlmError } from '../../src/providers/llm/gemini.js';
+import { OpenAiChatModel, toOpenAiLlmError } from '../../src/providers/llm/openai.js';
 import { ANSWER_SYSTEM_PROMPT } from '../../src/providers/llm/prompts.js';
 import { FakeLlm, MODEL, seedDocument, vectorAt } from '../helpers/chat.js';
 import { runtimePool } from '../helpers/db.js';
@@ -29,7 +33,8 @@ const S = {
   providerText: 'SENTINEL-PROVIDER-TEXT-3a88',
   sql: 'SENTINEL-SQL-VALUE-55e1',
   internal: 'SENTINEL-INTERNAL-MESSAGE-c07d',
-  anthropicKey: 'sk-ant-SENTINEL-KEY-9f31',
+  geminiKey: 'AIza-SENTINEL-GEMINI-KEY-9f31',
+  openaiKey: 'sk-SENTINEL-OPENAI-KEY-4e02',
   voyageKey: 'pa-SENTINEL-VOYAGE-KEY-2d7a',
 };
 /** A distinctive fragment of the fixed system prompt (prompts are content too). */
@@ -83,23 +88,42 @@ function echoingFetch(status: number): typeof fetch {
         }),
         {
           status,
-          headers: { 'content-type': 'application/json', 'request-id': 'req_011SafeId' },
+          headers: { 'content-type': 'application/json', 'x-request-id': 'req_011SafeId' },
         },
       ),
     );
 }
 
-async function rawAnthropicError(status: number): Promise<Error> {
-  const client = new Anthropic({
-    apiKey: S.anthropicKey,
-    baseURL: 'http://anthropic.test',
+async function rawGeminiError(status: number): Promise<Error> {
+  const client = new GoogleGenAI({
+    apiKey: S.geminiKey,
+    httpOptions: {
+      baseUrl: 'http://gemini.test',
+      retryOptions: { attempts: 1 },
+      fetch: echoingFetch(status),
+    },
+  });
+  try {
+    await client.models.generateContent({
+      model: 'gemini-test',
+      contents: `${S.question} ${S.doc}`,
+    });
+  } catch (err) {
+    return err as Error;
+  }
+  throw new Error('expected the SDK call to fail');
+}
+
+async function rawOpenAiError(status: number): Promise<Error> {
+  const client = new OpenAI({
+    apiKey: S.openaiKey,
+    baseURL: 'http://openai.test/v1',
     maxRetries: 0,
     fetch: echoingFetch(status),
   });
   try {
-    await client.messages.create({
-      model: 'claude-opus-5-5',
-      max_tokens: 10,
+    await client.chat.completions.create({
+      model: 'gpt-test',
       messages: [{ role: 'user', content: `${S.question} ${S.doc}` }],
     });
   } catch (err) {
@@ -148,28 +172,40 @@ describe('safeError', () => {
     expectClean(JSON.stringify(info));
   });
 
-  it('summarises a raw Anthropic SDK error without its message, body or headers', async () => {
-    const raw = await rawAnthropicError(400);
-    expect(raw.message).toContain(S.providerText);
-    const info = safeError(raw);
-    expect(info.status).toBe(400);
-    expect(info.stack).toMatch(/^at /);
-    expectClean(JSON.stringify(info));
+  it('summarises raw Gemini and OpenAI SDK errors without their message, body or headers', async () => {
+    for (const raw of [await rawGeminiError(400), await rawOpenAiError(400)]) {
+      expect(raw.message).toContain(S.providerText);
+      const info = safeError(raw);
+      expect(info.status).toBe(400);
+      expect(info.stack).toMatch(/^at /);
+      expectClean(JSON.stringify(info));
+    }
   });
 
   it('maps SDK errors to provider metadata: provider, status, category, request id', async () => {
-    const info = safeError(toLlmError(await rawAnthropicError(429)));
-    expect(info).toMatchObject({
+    const gemini = safeError(toGeminiLlmError(await rawGeminiError(429), false));
+    expect(gemini).toMatchObject({
       type: 'LlmError',
       category: 'provider',
-      provider: 'anthropic',
+      provider: 'gemini',
+      status: 429,
+      providerCategory: 'rate_limited',
+      transient: true,
+      message: 'model provider returned HTTP 429',
+    });
+    expectClean(JSON.stringify(gemini));
+    const openai = safeError(toOpenAiLlmError(await rawOpenAiError(429)));
+    expect(openai).toMatchObject({
+      type: 'LlmError',
+      category: 'provider',
+      provider: 'openai',
       status: 429,
       providerCategory: 'rate_limited',
       transient: true,
       requestId: 'req_011SafeId',
       message: 'model provider returned HTTP 429',
     });
-    expectClean(JSON.stringify(info));
+    expectClean(JSON.stringify(openai));
   });
 
   it('never includes messages of unknown errors, causes, aggregates or thrown non-errors', () => {
@@ -188,7 +224,7 @@ describe('safeError', () => {
       S.body,
       { message: S.internal, body: S.body },
       Object.assign(new Error(S.internal), {
-        request: { body: S.body, headers: { 'x-api-key': S.anthropicKey } },
+        request: { body: S.body, headers: { 'x-goog-api-key': S.geminiKey } },
         response: { data: S.providerText },
         config: { apiKey: S.voyageKey },
       }),
@@ -221,7 +257,7 @@ describe('safeError', () => {
       {
         question: S.question,
         answer: S.answer,
-        nested: { content: S.doc, prompt: PROMPT_FRAGMENT, apiKey: S.anthropicKey },
+        nested: { content: S.doc, prompt: PROMPT_FRAGMENT, apiKey: S.geminiKey },
         headers: { authorization: `Bearer ${S.voyageKey}` },
         body: S.body,
       },
@@ -262,22 +298,33 @@ describe('HTTP error paths', () => {
     return user;
   }
 
-  it('Anthropic failure echoing the prompt: 503 with a fixed body, safe provider metadata logged', async () => {
+  it('Gemini and OpenAI fallback both failing, echoing the prompt: 503, fixed body, safe metadata', async () => {
     const { logger, text } = capture();
     const consoleOut = captureConsole();
-    const llm = new AnthropicLlmProvider({
-      apiKey: S.anthropicKey,
-      model: 'claude-opus-5-5',
-      answerEffort: 'medium',
-      rewriteEffort: 'low',
-      supportEffort: 'low',
-      refusalFallback: false,
-      maxOutputTokens: 1000,
-      timeoutMs: 5000,
-      maxRetries: 0,
-      baseURL: 'http://anthropic.test',
-      fetch: echoingFetch(500),
-    });
+    const limits = { maxOutputTokens: 1000 };
+    const llm = new FallbackLlmProvider(
+      new ContractLlmProvider(
+        new GeminiChatModel({
+          apiKey: S.geminiKey,
+          model: 'gemini-test',
+          timeoutMs: 5000,
+          baseUrl: 'http://gemini.test',
+          fetch: echoingFetch(503),
+        }),
+        limits,
+      ),
+      new ContractLlmProvider(
+        new OpenAiChatModel({
+          apiKey: S.openaiKey,
+          model: 'gpt-test',
+          timeoutMs: 5000,
+          baseURL: 'http://openai.test/v1',
+          fetch: echoingFetch(500),
+        }),
+        limits,
+      ),
+      logger,
+    );
     const { app } = createApp({
       pool,
       config: testConfig(),
@@ -300,7 +347,13 @@ describe('HTTP error paths', () => {
     const out = text();
     expect(out).toContain('provider unavailable; nothing saved');
     expect(out).toContain('"stage":"generation"');
-    expect(out).toContain('"provider":"anthropic"');
+    // The policy's own log lines: which providers were tried, the fallback flag, categories.
+    expect(out).toContain('llm call failed on primary and fallback providers');
+    expect(out).toContain('"primary":"gemini"');
+    expect(out).toContain('"primaryStatus":503');
+    expect(out).toContain('"fallbackUsed":true');
+    // The error the chat route logs is the fallback's.
+    expect(out).toContain('"provider":"openai"');
     expect(out).toContain('"status":500');
     expect(out).toContain('"providerCategory":"server_error"');
     expect(out).toContain('"requestId":"req_011SafeId"');
@@ -366,7 +419,7 @@ describe('HTTP error paths', () => {
       [500, 500],
       [400, 400],
     ] as const) {
-      const raw = await rawAnthropicError(providerStatus);
+      const raw = await rawOpenAiError(providerStatus);
       llm.onGenerate = () => Promise.reject(raw);
       const r = await ask(app, user, S.question);
       expect(r.status).toBe(expected);
@@ -394,13 +447,13 @@ describe('HTTP error paths', () => {
       .post('/api/auth/login')
       .set('Origin', APP_ORIGIN)
       .set('Content-Type', 'application/json')
-      .send(`{"email": "${S.body}", "password": "${S.anthropicKey}"`);
+      .send(`{"email": "${S.body}", "password": "${S.geminiKey}"`);
     expect(res.status).toBe(400);
     expect((res.body as { error: { message: string } }).error.message).toBe('Malformed JSON body.');
     const ok = await request(app)
       .post('/api/auth/login')
       .set('Origin', APP_ORIGIN)
-      .send({ email: `${S.body}@example.com`, password: S.anthropicKey });
+      .send({ email: `${S.body}@example.com`, password: S.geminiKey });
     expect(ok.status).toBeGreaterThanOrEqual(400);
     expectClean(JSON.stringify(res.body) + JSON.stringify(ok.body));
     expectClean(text());

@@ -199,6 +199,8 @@ export async function answerQuestion(
         () => llm.rewriteQuery({ history: pre.history, question }, signal ? { signal } : {}),
         signal,
       );
+      if (res.provider !== undefined) meta.rewriteProvider = res.provider;
+      if (res.fallbackUsed) meta.rewriteFallback = true;
       if (res.text === null) rewrite = 'unusable';
       else if (res.text === question) rewrite = 'unchanged';
       else {
@@ -261,10 +263,12 @@ export async function answerQuestion(
       meta.contextDropped = context.dropped;
       meta.contextTokensEstimate = context.estimatedTokens;
 
-      // Step 6: generation with search_result blocks and native citations.
+      // Step 6: generation; the model cites passage blocks (structured output).
       progress('generating');
       const gen = await generate(deps, context.passages, question, standalone, signal);
       meta.answeredBy = gen.last.model;
+      if (gen.last.provider !== undefined) meta.answeredByProvider = gen.last.provider;
+      if (gen.last.fallbackUsed) meta.answerFallback = true;
       meta.stopReason = gen.last.stopReason;
       meta.attempts = gen.attempts;
 

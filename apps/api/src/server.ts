@@ -17,9 +17,19 @@ const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 async function main(): Promise<void> {
   loadDotenv();
   const env = parseEnv(httpEnvSchema);
-  // Question answering needs both provider keys (M4).
+  // Question answering needs VOYAGE_API_KEY and GEMINI_API_KEY; OPENAI_API_KEY (fallback only) is
+  // optional.
   const chatEnv = parseEnv(chatEnvSchema);
   const logger = createLogger(env.LOG_LEVEL);
+  logger.info(
+    {
+      llmPrimary: { provider: 'gemini', model: chatEnv.GEMINI_MODEL },
+      llmFallback: chatEnv.OPENAI_API_KEY
+        ? { provider: 'openai', model: chatEnv.OPENAI_MODEL }
+        : null,
+    },
+    'llm providers configured',
+  );
   const pool = createPool(env.DATABASE_URL_RUNTIME, { applicationName: 'rag-api' });
 
   // Refuse to start as a role that could bypass RLS or owns anything (PLAN.md §6).
@@ -40,7 +50,7 @@ async function main(): Promise<void> {
     storage,
     jobs: new JobSender(boss),
     embedder: createEmbeddingProvider(chatEnv),
-    llm: createLlmProvider(chatEnv),
+    llm: createLlmProvider(chatEnv, logger),
   });
   await verifier.warmUp();
 

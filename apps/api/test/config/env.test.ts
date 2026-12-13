@@ -44,14 +44,15 @@ describe('parseEnv', () => {
     const env = parseEnv(appEnvSchema, {
       DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag',
       VOYAGE_API_KEY: 'v',
-      ANTHROPIC_API_KEY: 'a',
+      GEMINI_API_KEY: 'g',
       MAX_PAGES: '250',
     });
     expect(env).toMatchObject({
       NODE_ENV: 'development',
       EMBEDDING_MODEL: 'voyage-4',
       EMBEDDING_DIMENSIONS: 1024,
-      LLM_MODEL: 'claude-opus-5-5',
+      GEMINI_MODEL: 'gemini-3.5-flash-lite',
+      OPENAI_MODEL: 'gpt-4o-mini',
       MAX_PAGES: 250,
       MAX_FILE_BYTES: 52_428_800,
       MAX_STORAGE_BYTES_PER_USER: 524_288_000,
@@ -61,7 +62,7 @@ describe('parseEnv', () => {
   it('requires provider keys for the app configuration', () => {
     expect(() =>
       parseEnv(appEnvSchema, { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag' }),
-    ).toThrow(/VOYAGE_API_KEY: is required[\s\S]*ANTHROPIC_API_KEY: is required/);
+    ).toThrow(/VOYAGE_API_KEY: is required[\s\S]*GEMINI_API_KEY: is required/);
   });
 
   it('rejects an embedding dimension the schema was not built for', () => {
@@ -69,7 +70,7 @@ describe('parseEnv', () => {
       parseEnv(appEnvSchema, {
         DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag',
         VOYAGE_API_KEY: 'v',
-        ANTHROPIC_API_KEY: 'a',
+        GEMINI_API_KEY: 'g',
         EMBEDDING_DIMENSIONS: '512',
       }),
     ).toThrow(/EMBEDDING_DIMENSIONS/);
@@ -247,24 +248,40 @@ describe('worker ingestion settings (M3)', () => {
 });
 
 describe('chatEnvSchema (question answering, M4)', () => {
-  const keys = { VOYAGE_API_KEY: 'v-key', ANTHROPIC_API_KEY: 'a-key' };
+  const keys = { VOYAGE_API_KEY: 'v-key', GEMINI_API_KEY: 'g-key' };
 
-  it('requires both provider keys and never echoes values', () => {
+  it('requires the Voyage and Gemini keys and never echoes values', () => {
     expect(() => parseEnv(chatEnvSchema, {})).toThrow(/VOYAGE_API_KEY: is required/);
-    expect(() => parseEnv(chatEnvSchema, {})).toThrow(/ANTHROPIC_API_KEY: is required/);
+    expect(() => parseEnv(chatEnvSchema, {})).toThrow(/GEMINI_API_KEY: is required/);
     expect(() => parseEnv(chatEnvSchema, { ...keys, RETRIEVAL_TOP_K: 'abc' })).not.toThrow(
-      /a-key|v-key/,
+      /g-key|v-key/,
     );
   });
 
-  it('defaults follow PLAN.md §12: 50 candidates, top 10, k = 60, medium/low effort', () => {
+  it('OpenAI is optional: absent or empty OPENAI_API_KEY means no fallback, not an error', () => {
+    expect(parseEnv(chatEnvSchema, keys).OPENAI_API_KEY).toBeUndefined();
+    expect(parseEnv(chatEnvSchema, { ...keys, OPENAI_API_KEY: '' }).OPENAI_API_KEY).toBeUndefined();
+    expect(parseEnv(chatEnvSchema, { ...keys, OPENAI_API_KEY: 'o-key' }).OPENAI_API_KEY).toBe(
+      'o-key',
+    );
+  });
+
+  it('models are configured independently of each other', () => {
+    const env = parseEnv(chatEnvSchema, {
+      ...keys,
+      GEMINI_MODEL: 'gemini-custom',
+      OPENAI_MODEL: 'gpt-custom',
+    });
+    expect(env).toMatchObject({ GEMINI_MODEL: 'gemini-custom', OPENAI_MODEL: 'gpt-custom' });
+  });
+
+  it('defaults follow PLAN.md §12: 50 candidates, top 10, k = 60; Gemini primary models', () => {
     const env = parseEnv(chatEnvSchema, keys);
     expect(env).toMatchObject({
       EMBEDDING_MODEL: 'voyage-4',
-      LLM_MODEL: 'claude-opus-5-5',
-      LLM_ANSWER_EFFORT: 'medium',
-      LLM_REWRITE_EFFORT: 'low',
-      LLM_REFUSAL_FALLBACK: 'default',
+      GEMINI_MODEL: 'gemini-3.5-flash-lite',
+      OPENAI_MODEL: 'gpt-4o-mini',
+      LLM_TIMEOUT_SECONDS: 60,
       RETRIEVAL_CANDIDATES: 50,
       RETRIEVAL_TOP_K: 10,
       RETRIEVAL_RRF_K: 60,
@@ -276,8 +293,8 @@ describe('chatEnvSchema (question answering, M4)', () => {
     expect(() => parseEnv(chatEnvSchema, { ...keys, RETRIEVAL_TOP_K: '0' })).toThrow(
       /RETRIEVAL_TOP_K/,
     );
-    expect(() => parseEnv(chatEnvSchema, { ...keys, LLM_ANSWER_EFFORT: 'huge' })).toThrow(
-      /LLM_ANSWER_EFFORT/,
+    expect(() => parseEnv(chatEnvSchema, { ...keys, LLM_TIMEOUT_SECONDS: '1' })).toThrow(
+      /LLM_TIMEOUT_SECONDS/,
     );
     expect(() => parseEnv(chatEnvSchema, { ...keys, EMBEDDING_DIMENSIONS: '512' })).toThrow(
       /EMBEDDING_DIMENSIONS/,

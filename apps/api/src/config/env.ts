@@ -36,6 +36,9 @@ const storageDir = z
   .default('./storage')
   .transform((value) => resolve(REPO_ROOT, value));
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+
 /** Connections used by migrations (owner) and by the API/worker (runtime). */
 export const dbEnvSchema = z.object({
   DATABASE_URL_OWNER: postgresUrl,
@@ -53,10 +56,12 @@ export const appEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL_RUNTIME: postgresUrl,
   VOYAGE_API_KEY: z.string().min(1),
-  ANTHROPIC_API_KEY: z.string().min(1),
+  GEMINI_API_KEY: z.string().min(1),
+  OPENAI_API_KEY: z.string().min(1).optional(),
   EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
-  LLM_MODEL: z.string().min(1).default('claude-opus-5-5'),
+  GEMINI_MODEL: z.string().min(1).default(DEFAULT_GEMINI_MODEL),
+  OPENAI_MODEL: z.string().min(1).default(DEFAULT_OPENAI_MODEL),
   STORAGE_DIR: z.string().min(1).default('./storage'),
   MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
   MAX_PAGES: positiveInt.default(500),
@@ -183,16 +188,19 @@ export const chatEnvSchema = z.object({
   VOYAGE_API_KEY: z.string().min(1),
   EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
-  ANTHROPIC_API_KEY: z.string().min(1),
-  LLM_MODEL: z.string().min(1).default('claude-opus-5-5'),
-  LLM_ANSWER_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
-  LLM_REWRITE_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low'),
-  /** Effort of the automated support check (PLAN.md §12 step 8). */
-  LLM_SUPPORT_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low'),
-  /** Server-side refusal fallback (`fallbacks: "default"`, beta). `off` sends no fallbacks. */
-  LLM_REFUSAL_FALLBACK: z.enum(['default', 'off']).default('default'),
+  /** Primary LLM provider for every operation (rewrite, answer, support check): required. */
+  GEMINI_API_KEY: z.string().min(1),
+  GEMINI_MODEL: z.string().min(1).default(DEFAULT_GEMINI_MODEL),
+  /**
+   * Fallback LLM provider, optional. Called only when Gemini fails with a retryable error (429 or
+   * quota, timeout, network, 5xx). Unset: Gemini works normally and such failures return 503.
+   */
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  OPENAI_MODEL: z.string().min(1).default(DEFAULT_OPENAI_MODEL),
+  /** Output limit of an answer, for either provider (gpt-4o-mini allows at most 16,384). */
   LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1024).max(64_000).default(16_000),
-  LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(10).max(600).default(120),
+  /** Per-call timeout, per provider: a fallback call gets its own timeout. */
+  LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(10).max(600).default(60),
   /** Candidates from each retriever before fusion (PLAN.md §12 step 4). */
   RETRIEVAL_CANDIDATES: z.coerce.number().int().min(1).max(200).default(50),
   /** Chunks kept after reciprocal rank fusion. */

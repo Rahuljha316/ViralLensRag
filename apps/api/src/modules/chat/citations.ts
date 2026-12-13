@@ -4,10 +4,11 @@ import type { RawCitation } from '../../providers/llm/types.js';
 /**
  * Citation mapping (PLAN.md §12 step 7, D8). A citation from the model is only a pointer; it is
  * accepted when it points into THIS request's passages and agrees with them:
- * - `source` names a passage of this request, and `search_result_index` names the same passage;
+ * - `source` names a passage of this request, and `searchResultIndex` names the same passage;
  * - block indices are integers with 0 <= start < end <= number of blocks (end is exclusive);
- * - `cited_text` equals the cited blocks' text (whitespace-insensitive: the API documents the
- *   text as the blocks "joined together" without specifying a separator, V7).
+ * - `citedText` equals the cited blocks' text (whitespace-insensitive). The provider contract
+ *   (providers/llm/contract.ts) fills it from the passages sent for an in-range pointer and
+ *   leaves it empty otherwise, for Gemini and OpenAI alike.
  * Accepted citations are rebuilt from OUR stored data (ids, version, pages, quoted text), never
  * from the model's strings. A valid pointer is not semantic proof the sentence is supported;
  * that check is M5 (D9).

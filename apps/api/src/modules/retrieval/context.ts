@@ -3,7 +3,7 @@ import type { ChunkBlock, RetrievedChunk } from './search.js';
 
 /**
  * Context construction (PLAN.md §12 step 6): turns the fused chunks into the passages sent to the
- * model, one `search_result` per chunk, within an estimated-token budget.
+ * model, one numbered passage per chunk, within an estimated-token budget.
  */
 
 /** A passage together with what it was built from; the key for mapping citations back. */
@@ -17,7 +17,7 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 3);
 }
 
-/** Overhead per search_result block beyond its text (type, source, title, citation config). */
+/** Overhead per passage beyond its text (passage and block tags, title). */
 const PASSAGE_OVERHEAD_TOKENS = 40;
 
 export function passageSource(chunkId: string): string {

@@ -14,11 +14,12 @@
     "dev:worker": "tsx watch src/worker.ts",
     "start:worker": "tsx src/worker.ts",
     "fixtures:pdf": "tsx scripts/build-pdf-fixtures.ts",
-    "smoke:voyage": "tsx scripts/voyage-smoke.ts"
+    "smoke:voyage": "tsx scripts/voyage-smoke.ts",
+    "smoke:llm": "tsx scripts/llm-smoke.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
     "@app/shared": "workspace:*",
+    "@google/genai": "^3.9.0",
     "@node-rs/argon2": "^2.2.2",
     "cookie-parser": "^1.4.7",
     "drizzle-orm": "^0.45.4",
@@ -26,6 +27,7 @@
     "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
     "multer": "^2.5.0",
+    "openai": "^7.74.0",
     "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
     "pg-boss": "^12.41.0",

@@ -27,9 +27,9 @@ export function providerErrorCategory(status: number | undefined): ProviderError
 
 /** Optional metadata on LlmError / EmbeddingError. */
 export interface ProviderErrorMeta {
-  /** `anthropic`, `voyage`, … */
+  /** `gemini`, `openai`, `voyage`, … */
   provider?: string;
   category?: ProviderErrorCategory;
-  /** The provider's request id (Anthropic `request-id`), when known. */
+  /** The provider's request id (OpenAI `x-request-id`, Gemini response id), when known. */
   requestId?: string;
 }
