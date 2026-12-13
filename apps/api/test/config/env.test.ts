@@ -249,6 +249,46 @@ describe('worker ingestion settings (M3)', () => {
   });
 });
 
+describe('embedding rate limits (Voyage usage tier 0)', () => {
+  const base = { DATABASE_URL_RUNTIME: 'postgres://r:p@localhost/rag', VOYAGE_API_KEY: 'v' };
+  const chatBase = { VOYAGE_API_KEY: 'v', GEMINI_API_KEY: 'g' };
+
+  it('default to tier 0 (3 requests, 10K tokens per minute) with headroom, in both processes', () => {
+    const worker = parseEnv(workerEnvSchema, base);
+    expect(worker).toMatchObject({
+      EMBEDDING_RPM: 3,
+      EMBEDDING_TPM: 9000,
+      EMBEDDING_BATCH_MAX_TOKENS: 6000,
+    });
+    expect(worker.EMBEDDING_TPM).toBeLessThan(10_000);
+    const chat = parseEnv(chatEnvSchema, chatBase);
+    expect(chat).toMatchObject({ EMBEDDING_RPM: 3, EMBEDDING_TPM: 9000 });
+  });
+
+  it('can be raised for a higher usage tier', () => {
+    const env = parseEnv(workerEnvSchema, {
+      ...base,
+      EMBEDDING_RPM: '2000',
+      EMBEDDING_TPM: '3000000',
+      EMBEDDING_BATCH_MAX_TOKENS: '100000',
+    });
+    expect(env).toMatchObject({ EMBEDDING_RPM: 2000, EMBEDDING_TPM: 3_000_000 });
+  });
+
+  it('refuses a batch that could never fit the document share of the token limit', () => {
+    // 9000 TPM leaves 8000 for documents.
+    expect(
+      parseEnv(workerEnvSchema, { ...base, EMBEDDING_BATCH_MAX_TOKENS: '8000' }),
+    ).toMatchObject({ EMBEDDING_BATCH_MAX_TOKENS: 8000 });
+    expect(() =>
+      parseEnv(workerEnvSchema, { ...base, EMBEDDING_BATCH_MAX_TOKENS: '8001' }),
+    ).toThrow(/EMBEDDING_BATCH_MAX_TOKENS: must be at most 8000/);
+    expect(() => parseEnv(workerEnvSchema, { ...base, EMBEDDING_RPM: '0' })).toThrow(
+      /EMBEDDING_RPM/,
+    );
+  });
+});
+
 describe('chatEnvSchema (question answering, M4)', () => {
   const keys = { VOYAGE_API_KEY: 'v-key', GEMINI_API_KEY: 'g-key' };
 

@@ -36,6 +36,9 @@ services:
     environment:
       VOYAGE_API_KEY: mock-key
       VOYAGE_BASE_URL: http://mock-providers:8080/voyage/v1
+      # The mock has no rate limit: do not pace it like Voyage tier 0.
+      EMBEDDING_RPM: '10000'
+      EMBEDDING_TPM: '100000000'
       GEMINI_API_KEY: mock-key
       GEMINI_BASE_URL: http://mock-providers:8080/gemini
       OPENAI_API_KEY: mock-key
@@ -50,3 +53,5 @@ services:
     environment:
       VOYAGE_API_KEY: mock-key
       VOYAGE_BASE_URL: http://mock-providers:8080/voyage/v1
+      EMBEDDING_RPM: '10000'
+      EMBEDDING_TPM: '100000000'

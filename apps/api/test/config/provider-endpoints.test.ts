@@ -76,7 +76,7 @@ describe('provider base URL settings', () => {
 
   it('send embeddings to VOYAGE_BASE_URL', async () => {
     const before = stats.calls.voyage;
-    const embedder = createEmbeddingProvider(chatEnv('gemini'));
+    const embedder = createEmbeddingProvider(chatEnv('gemini'), { rateLimiter: null });
     const v = await embedder.embedQuery('annual leave');
     expect(v).toHaveLength(1024);
     expect(stats.calls.voyage).toBe(before + 1);

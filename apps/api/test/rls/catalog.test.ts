@@ -17,10 +17,13 @@ const MAINT_FUNCTIONS = [
   'maint_stale_versions',
   'maint_referenced_storage_keys',
   'maint_unsearchable_chunk_versions',
+  'maint_embedding_rate_reserve',
+  'maint_embedding_rate_settle',
+  'maint_embedding_rate_block',
 ];
 
 describe('catalog', () => {
-  it('public contains exactly the nine application tables, each with RLS enabled and forced', async () => {
+  it('public contains exactly the application tables, each with RLS enabled and forced', async () => {
     const { rows } = await pool.query<{ relname: string; rls: boolean; forced: boolean }>(`
       SELECT c.relname, c.relrowsecurity AS rls, c.relforcerowsecurity AS forced
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -168,7 +171,8 @@ describe('catalog', () => {
         ) AS table_privs
       FROM unnest(ARRAY['app_runtime', 'app_auth', 'app_maint']) AS r(role)
       CROSS JOIN unnest(ARRAY['users', 'sessions', 'document_versions', 'documents', 'chunks',
-                              'chunk_blocks', 'messages', 'citations', 'conversations']) AS t(tbl)`);
+                              'chunk_blocks', 'messages', 'citations', 'conversations',
+                              'embedding_rate_limits', 'embedding_rate_usage']) AS t(tbl)`);
     const g = Object.fromEntries(
       rows.map((r) => [`${r.role}.${r.tbl}`, { cols: r.cols, table: r.table_privs }]),
     );
@@ -195,6 +199,13 @@ describe('catalog', () => {
     // No content-bearing column anywhere: no titles, chunk text, blocks, messages or citations.
     for (const t of ['chunk_blocks', 'messages', 'citations', 'conversations']) {
       expect(g[`app_maint.${t}`]).toEqual(none);
+    }
+    // 0009: the embedding rate limiter's tables belong to app_maint's functions alone; the
+    // runtime reaches them only through maint_embedding_rate_*.
+    for (const t of ['embedding_rate_limits', 'embedding_rate_usage']) {
+      expect(g[`app_runtime.${t}`]).toEqual(none);
+      expect(g[`app_auth.${t}`]).toEqual(none);
+      expect(g[`app_maint.${t}`]?.table).toEqual(DML);
     }
   });
 

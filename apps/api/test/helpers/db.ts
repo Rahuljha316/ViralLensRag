@@ -157,7 +157,10 @@ export const USER_OWNED_TABLES = [
   'citations',
 ] as const;
 
-export const ALL_TABLES = ['users', 'sessions', ...USER_OWNED_TABLES] as const;
+/** Not user data: the shared embedding rate limiter (0009), reached only through maint functions. */
+export const SYSTEM_TABLES = ['embedding_rate_limits', 'embedding_rate_usage'] as const;
+
+export const ALL_TABLES = ['users', 'sessions', ...USER_OWNED_TABLES, ...SYSTEM_TABLES] as const;
 
 export const PERMISSION_DENIED = '42501';
 export const UNIQUE_VIOLATION = '23505';

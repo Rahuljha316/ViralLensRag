@@ -8,7 +8,10 @@ import { createLogger } from './logger.js';
 import { safeError, startupErrorMessage } from './logging/safeError.js';
 import { purgeExpiredSessions } from './modules/auth/repository.js';
 import { JobSender, createBoss, ensureQueues } from './modules/jobs/boss.js';
-import { createEmbeddingProvider } from './providers/embedding/index.js';
+import {
+  createEmbeddingProvider,
+  createEmbeddingRateLimiter,
+} from './providers/embedding/index.js';
 import { createLlmProvider, llmSelection, overriddenEndpoints } from './providers/llm/index.js';
 import { LocalDiskStorage } from './storage/LocalDiskStorage.js';
 
@@ -56,7 +59,10 @@ async function main(): Promise<void> {
     logger,
     storage,
     jobs: new JobSender(boss),
-    embedder: createEmbeddingProvider(chatEnv),
+    // Query embeddings share the key's per-minute budget with the worker (migration 0009).
+    embedder: createEmbeddingProvider(chatEnv, {
+      rateLimiter: createEmbeddingRateLimiter(chatEnv, pool),
+    }),
     llm: createLlmProvider(chatEnv, logger),
     providers: {
       embeddings: 'voyage',

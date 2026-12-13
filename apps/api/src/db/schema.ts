@@ -145,6 +145,19 @@ export const citations = pgTable('citations', {
   versionNo: integer('version_no').notNull(),
 });
 
+/** Shared embedding rate limiter (0009); reached only through maint_embedding_rate_* functions. */
+export const embeddingRateLimits = pgTable('embedding_rate_limits', {
+  provider: text('provider').primaryKey(),
+  blockedUntil: timestamp('blocked_until', { withTimezone: true }).notNull(),
+});
+
+export const embeddingRateUsage = pgTable('embedding_rate_usage', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  provider: text('provider').notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }).notNull(),
+  tokens: integer('tokens').notNull(),
+});
+
 /** All application tables, keyed by SQL table name. */
 export const allTables = {
   users,
@@ -156,4 +169,6 @@ export const allTables = {
   conversations,
   messages,
   citations,
+  embedding_rate_limits: embeddingRateLimits,
+  embedding_rate_usage: embeddingRateUsage,
 } as const;

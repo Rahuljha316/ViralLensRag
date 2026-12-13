@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { limitsFor } from '../providers/embedding/rateLimit.js';
+import { DEFAULT_MAX_BATCH_TOKENS } from '../providers/embedding/voyage.js';
 
 /** Repository root (apps/api/src/config -> ../../../../). */
 export const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -237,6 +239,35 @@ export const httpEnvSchema = z
   .superRefine(checkUploadTiming);
 
 /**
+ * The embedding provider's per-minute limits for the key. The API (queries) and the worker
+ * (documents) share them through a database-backed limiter, so both processes must be given the
+ * same values. The defaults fit Voyage usage tier 0 (3 requests and 10,000 tokens per minute),
+ * with tokens kept below the limit as headroom; raise them for a higher usage tier.
+ */
+const embeddingRateFields = {
+  EMBEDDING_RPM: z.coerce.number().int().min(1).max(1_000_000).default(3),
+  EMBEDDING_TPM: z.coerce.number().int().min(100).max(1_000_000_000).default(9000),
+};
+
+/**
+ * A batch must fit document embedding's share of the token limit (limitsFor), or it could never
+ * be sent within the limit.
+ */
+function checkBatchTokens(
+  env: { EMBEDDING_RPM: number; EMBEDDING_TPM: number; EMBEDDING_BATCH_MAX_TOKENS: number },
+  ctx: z.RefinementCtx,
+): void {
+  const { tpm } = limitsFor({ rpm: env.EMBEDDING_RPM, tpm: env.EMBEDDING_TPM }, 'document');
+  if (env.EMBEDDING_BATCH_MAX_TOKENS > tpm) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['EMBEDDING_BATCH_MAX_TOKENS'],
+      message: `must be at most ${tpm} (EMBEDDING_TPM minus the share kept for queries)`,
+    });
+  }
+}
+
+/**
  * Ingestion settings (M3, PLAN.md §4, §9–10). The embedding model is recorded on every chunk;
  * retrieval filters on it, so changing it makes existing documents unsearchable until reprocessed.
  */
@@ -248,6 +279,14 @@ const ingestionFields = {
   /** Fixed by the chunks.embedding column type, vector(1024). */
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
   EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(128),
+  /** Estimated tokens per embedding request (the estimate over-counts). */
+  EMBEDDING_BATCH_MAX_TOKENS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(120_000)
+    .default(DEFAULT_MAX_BATCH_TOKENS),
+  ...embeddingRateFields,
   MAX_FILE_BYTES: positiveInt.default(50 * 1024 * 1024),
   MAX_PAGES: positiveInt.default(500),
   /** Wall-clock limit for parsing one PDF in its worker thread. */
@@ -278,7 +317,8 @@ export const workerEnvSchema = z
     /** Optional liveness file for a container health check (heartbeat.ts); unset natively. */
     WORKER_HEARTBEAT_FILE: z.string().min(1).optional(),
   })
-  .superRefine(checkUploadTiming);
+  .superRefine(checkUploadTiming)
+  .superRefine(checkBatchTokens);
 
 /**
  * Question answering in the API process (M4, PLAN.md §12). Parsed separately from httpEnvSchema
@@ -294,6 +334,8 @@ export const chatEnvFields = z.object({
   VOYAGE_BASE_URL: providerBaseUrl,
   EMBEDDING_MODEL: z.string().min(1).default('voyage-4'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().pipe(z.literal(1024)).default(1024),
+  /** Shared with the worker; see embeddingRateFields. */
+  ...embeddingRateFields,
   /**
    * LLM_PROVIDER (default gemini) handles every LLM operation (rewrite, answer, support check);
    * LLM_FALLBACK_PROVIDER, only when set, is called after a retryable failure of the primary
