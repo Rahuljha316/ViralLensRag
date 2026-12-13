@@ -5,6 +5,7 @@ import type { EmbeddingProvider } from '../../providers/embedding/types.js';
 import type { StorageAdapter } from '../../storage/StorageAdapter.js';
 import { handleIngest, handleIngestDead, type IngestLimits } from '../ingestion/ingest.js';
 import { JobSender } from './boss.js';
+import { persistSafely } from './failures.js';
 import { handleDeleteFile, handleDeleteFileDead, runOrphanSweep } from './handlers.js';
 import { ORPHAN_SWEEP_CRON, QUEUE } from './queues.js';
 
@@ -33,31 +34,49 @@ export async function registerWorkers(deps: WorkerDeps): Promise<void> {
 
   // One job per fetch; job.signal aborts extraction and embedding when the claim is lost.
   // A thrown error fails the job, so pg-boss retries it and finally dead-letters it.
-  await boss.work(QUEUE.ingest, async (batch) => {
-    for (const job of batch) await handleIngest(ingestDeps, job);
-  });
+  //
+  // Every handler is wrapped in persistSafely: pg-boss stores a thrown error (message, stack,
+  // causes, properties) in pgboss.job, so it is replaced by a JobFailure carrying a safe summary.
+  await boss.work(
+    QUEUE.ingest,
+    persistSafely(async (batch) => {
+      for (const job of batch) await handleIngest(ingestDeps, job);
+    }),
+  );
 
-  await boss.work(QUEUE.ingestDead, async (batch) => {
-    for (const job of batch) await handleIngestDead(ingestDeps, job.data);
-  });
+  await boss.work(
+    QUEUE.ingestDead,
+    persistSafely(async (batch) => {
+      for (const job of batch) await handleIngestDead(ingestDeps, job.data);
+    }),
+  );
 
-  await boss.work(QUEUE.deleteFile, async (jobs) => {
-    for (const job of jobs) await handleDeleteFile({ storage, logger }, job.data);
-  });
+  await boss.work(
+    QUEUE.deleteFile,
+    persistSafely(async (jobs) => {
+      for (const job of jobs) await handleDeleteFile({ storage, logger }, job.data);
+    }),
+  );
 
-  await boss.work(QUEUE.deleteFileDead, (jobs) => {
-    for (const job of jobs) handleDeleteFileDead({ logger }, job.data);
-    return Promise.resolve();
-  });
+  await boss.work(
+    QUEUE.deleteFileDead,
+    persistSafely((jobs) => {
+      for (const job of jobs) handleDeleteFileDead({ logger }, job.data);
+      return Promise.resolve();
+    }),
+  );
 
-  await boss.work(QUEUE.orphanSweep, async () => {
-    await runOrphanSweep({
-      storage,
-      pool: deps.pool,
-      logger,
-      graceMs: deps.orphanGraceMs,
-    });
-  });
+  await boss.work(
+    QUEUE.orphanSweep,
+    persistSafely(async () => {
+      await runOrphanSweep({
+        storage,
+        pool: deps.pool,
+        logger,
+        graceMs: deps.orphanGraceMs,
+      });
+    }),
+  );
 
   await boss.schedule(QUEUE.orphanSweep, ORPHAN_SWEEP_CRON);
 }

@@ -755,3 +755,148 @@ describe('through pg-boss', () => {
     }
   });
 });
+
+/**
+ * pg-boss stores a failed handler's error (serialize-error: name, message, stack, code, the whole
+ * cause chain and every own enumerable property) in pgboss.job.output, and a dead-lettered job's
+ * output again in its dead-letter copy's source_output. These tests plant markers where an
+ * unexpected ingestion error would carry user data and read the stored rows back.
+ */
+describe('persisted job failures (pg-boss output)', () => {
+  const MARK = {
+    sql: 'SENTINEL-JOB-SQL-VALUE-81f2',
+    message: 'SENTINEL-JOB-MESSAGE-4c0a',
+    cause: 'SENTINEL-JOB-CAUSE-e7b9',
+    deepCause: 'SENTINEL-JOB-DEEP-CAUSE-2d61',
+    detail: 'SENTINEL-JOB-DETAIL-93aa',
+    prop: 'SENTINEL-JOB-PROP-5be4',
+    doc: 'restocking fee',
+  };
+  const ALL = Object.values(MARK);
+
+  interface StoredJob {
+    name: string;
+    state: string;
+    retry_count: number;
+    output: unknown;
+    source_output: unknown;
+  }
+
+  async function storedJobs(versionId: string): Promise<StoredJob[]> {
+    const { rows } = await pool.query<StoredJob>(
+      `SELECT name, state, retry_count, output, source_output
+         FROM pgboss.job WHERE data ->> 'versionId' = $1 ORDER BY created_on`,
+      [versionId],
+    );
+    return rows;
+  }
+
+  function expectNoMarkers(value: unknown): void {
+    const text = JSON.stringify(value);
+    for (const m of ALL) expect(text).not.toContain(m);
+  }
+
+  let workerBoss: PgBoss;
+  beforeAll(async () => {
+    const { registerWorkers } = await import('../../src/modules/jobs/worker.js');
+    ({ boss: workerBoss } = await startBoss('worker'));
+    await registerWorkers({
+      boss: workerBoss,
+      pool,
+      storage,
+      logger: createLogger('silent'),
+      orphanGraceMs: 3600_000,
+      // Resolved per call, so each test's beforeEach embedder is the one used.
+      embedder: {
+        get model() {
+          return embedder.model;
+        },
+        dimensions: 1024,
+        embedDocuments: (t, o) => embedder.embedDocuments(t, o),
+        embedQuery: (t, o) => embedder.embedQuery(t, o),
+      },
+      ingestLimits: LIMITS,
+    });
+  });
+  afterAll(() => workerBoss.stop({ graceful: false }));
+
+  it('a real PostgreSQL error quoting a value: stored output keeps SQLSTATE, not the value; the job still retries', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    embedder.beforeReturn = async () => {
+      embedder.beforeReturn = null;
+      // The driver's message quotes the value: 'invalid input syntax for type uuid: "…"'.
+      await pool.query('SELECT $1::uuid', [`${MARK.sql} ${MARK.doc}`]);
+    };
+    await workerBoss.send(
+      QUEUE.ingest,
+      { userId, versionId: s.versionId },
+      { retryLimit: 1, retryDelay: 3600, singletonKey: randomUUID() },
+    );
+    await workerBoss.drain(QUEUE.ingest, { timeoutSeconds: 60 });
+
+    const [job] = await storedJobs(s.versionId);
+    // Retry behaviour unchanged: the transient failure is scheduled for a retry.
+    expect(job).toMatchObject({ name: QUEUE.ingest, state: 'retry' });
+    expect(await versionState(s)).toMatchObject({ status: 'processing' });
+    expectNoMarkers(job?.output);
+    expect(job?.output).toMatchObject({
+      name: 'JobFailure',
+      code: '22P02',
+      error: { type: 'DatabaseError', category: 'database', code: '22P02' },
+    });
+    expect((job?.output as { stack: string }).stack).toMatch(/\n\s+at /);
+  });
+
+  it('messages, nested causes and enumerable properties never reach output or the dead-letter copy', async () => {
+    const userId = await createUser(pool);
+    const s = await upload(userId, await readFixture('text-heavy.pdf'));
+    embedder.beforeReturn = () => {
+      embedder.beforeReturn = null;
+      const err = Object.assign(
+        new Error(`${MARK.message} ${MARK.doc}`, {
+          cause: new Error(MARK.cause, { cause: new AggregateError([], MARK.deepCause) }),
+        }),
+        {
+          code: '23514',
+          severity: 'ERROR',
+          table: 'chunks',
+          constraint: 'chunks_content_check',
+          detail: `Failing row contains (${MARK.detail}, ${MARK.doc}).`,
+          where: MARK.detail,
+          parameters: [MARK.prop],
+          body: MARK.prop,
+        },
+      );
+      return Promise.reject(err);
+    };
+    await workerBoss.send(
+      QUEUE.ingest,
+      { userId, versionId: s.versionId },
+      { retryLimit: 0, singletonKey: randomUUID() },
+    );
+    await workerBoss.drain(QUEUE.ingest, { timeoutSeconds: 60 });
+    await workerBoss.drain(QUEUE.ingestDead, { timeoutSeconds: 60 });
+
+    const rows = await storedJobs(s.versionId);
+    const failed = rows.find((r) => r.name === QUEUE.ingest);
+    const dead = rows.find((r) => r.name === QUEUE.ingestDead);
+    // Dead-lettering unchanged: the job failed, its copy ran, the version is failed.
+    expect(failed?.state).toBe('failed');
+    expect(dead?.state).toBe('completed');
+    expect(await versionState(s)).toMatchObject({
+      status: 'failed',
+      error_code: 'processing_failed',
+    });
+    expectNoMarkers(rows);
+    expect(failed?.output).toMatchObject({
+      code: '23514',
+      error: {
+        category: 'database',
+        db: { table: 'chunks', constraint: 'chunks_content_check' },
+        cause: { type: 'Error', cause: { type: 'AggregateError' } },
+      },
+    });
+    expect(dead?.source_output).toEqual(failed?.output);
+  });
+});

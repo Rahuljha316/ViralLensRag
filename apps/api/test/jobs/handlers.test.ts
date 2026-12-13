@@ -205,3 +205,65 @@ describe('through pg-boss (worker registration)', () => {
     expect(errors).toEqual([]);
   });
 });
+
+describe('persisted job failures (delete-file)', () => {
+  const MARK = 'SENTINEL-DELETE-FILE-PATH-71ab';
+  let boss: PgBoss;
+  beforeAll(async () => {
+    ({ boss } = await startBoss('worker'));
+    // A storage whose delete fails the way fs does: message and `path` quote the location.
+    const failing = Object.create(storage) as LocalDiskStorage;
+    failing.delete = () =>
+      Promise.reject(
+        Object.assign(new Error(`EACCES: permission denied, unlink '${MARK}'`), {
+          code: 'EACCES',
+          errno: -13,
+          syscall: 'unlink',
+          path: MARK,
+        }),
+      );
+    await registerWorkers({
+      boss,
+      pool,
+      storage: failing,
+      logger,
+      orphanGraceMs: HOUR,
+      embedder: new FakeEmbedder(),
+      ingestLimits: {
+        maxPages: 500,
+        maxFileBytes: 1 << 20,
+        extractTimeoutMs: 30_000,
+        extractMaxHeapMb: 256,
+      },
+    });
+  });
+  afterAll(() => boss.stop({ graceful: false }));
+
+  it('stores errno metadata, not the message or path; still dead-letters', async () => {
+    const key = newStorageKey();
+    await boss.send(QUEUE.deleteFile, { storageKey: key }, { retryLimit: 0 });
+    await boss.drain(QUEUE.deleteFile, { timeoutSeconds: 20 });
+    await boss.drain(QUEUE.deleteFileDead, { timeoutSeconds: 20 });
+    const { rows } = await pool.query<{
+      name: string;
+      state: string;
+      output: unknown;
+      source_output: unknown;
+    }>(
+      `SELECT name, state, output, source_output FROM pgboss.job
+        WHERE data ->> 'storageKey' = $1 ORDER BY created_on`,
+      [key],
+    );
+    expect(rows.map((r) => [r.name, r.state])).toEqual([
+      [QUEUE.deleteFile, 'failed'],
+      [QUEUE.deleteFileDead, 'completed'],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(MARK);
+    expect(rows[0]?.output).toMatchObject({
+      name: 'JobFailure',
+      message: 'Error (system)',
+      code: 'EACCES',
+      error: { category: 'system', code: 'EACCES', syscall: 'unlink' },
+    });
+  });
+});
